@@ -1,0 +1,21 @@
+# Control plane. PLAN.md S5.7: "No torch. This runs on a LUMI login node
+# (and on a laptop or Triton for development); it must stay light enough to
+# install without ceremony." Mirrors pyproject.toml's base + [resolve] deps
+# so a plain conda env and `uv sync --extra resolve` produce the same set.
+name: litbench-cpu
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pydantic>=2.6
+  - pint>=0.23
+  - pyyaml>=6.0
+  - typer>=0.12
+  - rich>=13.0
+  - numpy>=1.26
+  - pymatgen>=2024.5
+  - ase>=3.23
+  - pip
+  - pip:
+      - mp-api
+      - optimade-python-tools

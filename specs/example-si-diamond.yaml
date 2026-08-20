@@ -1,0 +1,61 @@
+# Example spec, shaped like PLAN.md S10's worked example (Bosoni et al.,
+# arXiv:2305.17274), with placeholder values standing in for what M0.5 would
+# actually extract. NOT a real extraction -- for exercising `litbench review`
+# and the schema/validators against a realistic shape.
+spec_id: example-si-diamond
+paper:
+  doi: "10.1038/s42254-023-00655-3"
+  arxiv: "2305.17274"
+  license: "CC-BY-4.0"
+  target: "unaries EOS, element:Si, prototype:diamond"
+
+system:
+  formula: Si
+  prototype: diamond
+  spacegroup:
+    value: 227
+    source: stated
+    evidence: "main text, protocol section"
+  structure_source:
+    kind: prototype_generated
+    resolver: pymatgen
+    n_atoms: 8
+
+method:
+  code:
+    source: missing
+  functional:
+    value: PBE
+    source: stated
+    evidence: "abstract"
+  all_electron:
+    value: true
+    source: stated
+    evidence: "abstract"
+  cutoff:
+    source: not_applicable
+    note: "all-electron reference; no plane-wave cutoff"
+  kpoints:
+    source: missing
+  smearing:
+    source: missing
+  hubbard_u:
+    source: missing
+
+protocol:
+  workflow: equation_of_state
+  params: {}
+
+observables:
+  - name: V0
+    value: 20.4
+    unit: "angstrom ** 3"
+    source: stated
+    evidence: "Materials Cloud record 2023.81"
+  - name: B0
+    value: 88.8
+    unit: GPa
+    source: stated
+    evidence: "Materials Cloud record 2023.81"
+
+confidence: 0.0

@@ -1,0 +1,44 @@
+# CSC LUMI. PLAN.md S5.6/S5.7 -- the only site. Nothing here is used by
+# src/litbench directly except through site_config.SiteConfig.load().
+#
+# PLACEHOLDER VALUES: account and the two paths below need your real
+# project_465XXXXXX ID before `make site-lumi` / `litbench submit` can do
+# anything real. Everything else follows PLAN.md S5.6's documented facts;
+# re-verify at M0-A since LUMI changed substantially in the January 2026
+# system update.
+
+name: lumi
+
+# TODO: fill in your CSC project ID (see `lumi-workspaces` after logging in).
+account: project_465XXXXXX
+
+partitions:
+  debug: dev-g       # smoke tests + the S5.8 CPU-vs-GCD gate only, <=30 min
+  small: small-g      # nearly all production tasks: sub-node, <=3d, <=4 nodes
+  full: standard-g     # whole-node only; jobgen.py refuses this for <8-GCD tasks (S5.2)
+
+# LUMI-G: 4x MI250X per node = 8 GCDs, 64 GB HBM each (S5.6).
+gcds_per_node: 8
+# One core per node reserved for the OS -> budget ~7 cores per GCD (S5.2).
+cpus_per_gcd: 7
+mem_per_gcd_gb: 60
+
+# TODO: fill in your project's actual paths (see `lumi-workspaces`).
+project_root: /project/project_465XXXXXX/litbench
+scratch_root: /scratch/project_465XXXXXX/litbench
+container_path: /project/project_465XXXXXX/litbench/litbench-rocm.sif
+model_cache: /project/project_465XXXXXX/litbench/model-cache
+
+module_use:
+  - /appl/local/laifs/modules
+module_load:
+  - lumi-aif-singularity-bindings
+
+# Per-workflow walltime defaults; jobgen.py falls back to these when a task
+# doesn't specify its own. Deliberately generous for M0 smoke tests --
+# tighten once M0-C's timing (S7 M0 step 5) gives a real number.
+walltime_defaults:
+  equation_of_state: "00:20:00"
+  elastic: "00:30:00"
+  phonon: "02:00:00"
+  smoke_test: "00:10:00"

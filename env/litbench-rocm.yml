@@ -1,0 +1,35 @@
+# Compute plane. PLAN.md S5.7: "Build on top of a LUMI AI Factory ROCm/
+# PyTorch layer rather than resolving PyTorch through conda." This file is
+# therefore layered onto a LAIF `lumi-multitorch-torch-*` (or `-full-*`)
+# base image via `cotainr build --base-image=<laif image>.sif`
+# (bootstrap/lumi.sh) -- it deliberately does NOT list torch/pytorch itself.
+# Listing it here would risk cotainr resolving a second, possibly
+# CUDA-tagged, copy on top of the base image's ROCm build (PLAN.md S5.7:
+# "a stray +cu121 pin produces an image that fails at runtime on a compute
+# node rather than at build time").
+#
+# PLAN.md S5.8: MACE is the one *required* potential; everything else here
+# is opportunistic and gated by `make check-site` before it's trusted.
+name: litbench-rocm
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pydantic>=2.6
+  - pint>=0.23
+  - pyyaml>=6.0
+  - numpy>=1.26
+  - pymatgen>=2024.5
+  - ase>=3.23
+  - phonopy
+  - pip
+  - pip:
+      # required (PLAN.md S5.8)
+      - mace-torch
+      - torch-sim-atomistic
+      - matcalc
+      # opportunistic (PLAN.md S5.8) -- keep, but a failure here never blocks
+      # the MACE gate. matgl's PyG extras may need pyg-rocm-build wheels;
+      # verify at M0-B before assuming this line works unmodified.
+      - fairchem-core
+      - matgl
