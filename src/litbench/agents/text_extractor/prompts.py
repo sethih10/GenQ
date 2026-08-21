@@ -100,17 +100,21 @@ named above -- omit nothing, and use "missing" where the paper is silent.
 """
 
 
+_ENVELOPE = """Reply with ONLY a JSON object, no prose before or after. Every
+field named above must appear; use "missing" where the paper is silent."""
+
+
 def method_prompt(text: str) -> str:
-    """Call 1: how the calculation was done."""
-    return f"""Read this excerpt from a materials science paper and extract its
-computational method parameters and the system it studies.
+    """Call 1: method fields + the system, from the methods section."""
+    return f"""Read this excerpt from a materials science paper and extract the
+computational method parameters and the material studied.
 
 {_SOURCE_RULES}
 {_EVIDENCE_RULES}
 {METHOD_FIELDS}
 {SYSTEM_FIELDS}
-{_SHAPE}
-Shape:
+
+{_ENVELOPE} Shape:
 
 {{
   "method": {{
@@ -130,29 +134,34 @@ Shape:
 
 
 def observable_prompt(text: str) -> str:
-    """Call 2: what the calculation produced.
+    """Call 2: reported values, from the abstract and results.
 
-    A separate call from `method_prompt`, for two reasons that happen to
-    agree. Operationally, Aitta's gateway gives up around ~300 s and one
-    combined call over a 14k-character window exceeded it (HTTP 504) while two
-    ~6k calls each finish comfortably. Architecturally, it is the better split
-    anyway: method-field accuracy and observable accuracy are different
-    numbers with different failure modes, and S7 M4 asks for them broken down
-    per field rather than pooled.
+    A separate call, not a longer one. Two reasons, and the first is not a
+    design preference:
+
+    1. **Aitta's gateway caps request duration.** A single 24k-character
+       prompt with a 12k-token budget returned HTTP 504 from the proxy on
+       every retry -- the model was still working, the gateway gave up. Two
+       smaller calls each finish comfortably inside it.
+    2. Method fields and reported values live in *different* parts of a
+       paper -- results are previewed in the abstract, methods are in section
+       II -- so sending one where the other belongs is how a stated value gets
+       reported `missing`.
     """
     return f"""Read this excerpt from a materials science paper and extract the
-numerical RESULTS it reports for the material it studies.
+numerical RESULTS it reports.
 
 {_SOURCE_RULES}
 {_EVIDENCE_RULES}
 {OBSERVABLE_FIELDS}
-{_SHAPE}
-Shape:
+
+{_ENVELOPE} Shape:
 
 {{
   "observables": {{
-    "B0":        {{"value": 183.0, "unit": "GPa", "source": "stated", "evidence": "..."}},
-    "lattice_a": {{"value": null, "unit": "angstrom", "source": "missing", "evidence": null}}
+    "B0":           {{"value": 183.0, "unit": "GPa", "source": "stated", "evidence": "..."}},
+    "lattice_a":    {{"value": null, "unit": "angstrom", "source": "missing", "evidence": null}},
+    "eos_fit_form": {{"value": "Murnaghan", "source": "stated", "evidence": "..."}}
   }}
 }}
 

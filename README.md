@@ -173,27 +173,123 @@ resolves `torch` from PyPI — a **CUDA** wheel — on a ROCm machine.
 `make check-site` is not optional and not a formality. Until a potential
 passes it, `compile` refuses to emit tasks for it.
 
-### 2. Paper in, spec out, human checks it
+### 1. Talk to it
 
-This is the loop the project exists for. **Agent 1 of 4 is live** (M4); the
-other three still raise.
+```bash
+litbench chat
+```
+
+```
+litbench — ask about a paper, a potential, or a result.
+
+you › can we benchmark the SrTiO3 paper?
+  · list_specs()
+  · assess_spec(spec_id='ekuma2012-srtio3')
+
+  Not runnable. It is blocked by a functional mismatch: the paper used PW91,
+  but mace-mp-0 was trained on PBE+PBE+U. litbench refuses this comparison
+  because it would measure the functional difference, not the model.
+
+you › just give me the best silicon structure in spacegroup 227
+  · resolve_structure(formula='Si', spacegroup=227)
+
+  resolve_structure refused to pick a single match — two distinct silicon
+  structures in spacegroup 227 fall within tolerance:
+    mp-149    2 atoms,  conventional a = 5.4437 A
+    mp-16220  34 atoms, conventional a = 14.6771 A
+  Providing a target lattice constant will separate these candidates.
+```
+
+A tool-calling assistant over litbench's own functions. **The model chooses
+which tool to call; it does not do the physics.** The protocol lock, the
+validators, the functional check and the OPTIMADE resolver are ordinary
+deterministic code — an LLM deciding whether a cutoff is reasonable is exactly
+the "looks about right" state §0 rules out.
+
+Two guardrails enforced by the loop rather than the prompt: **it cannot submit
+jobs or spend allocation**, and **a tool's refusal is returned verbatim** — as
+above, it declines to pick a structure even when told to. A chatbot that talks
+its way past a refusal is worse than no chatbot.
+
+Needs `AITTA_API_KEY` in an untracked `.env`. `--ask "..."` for one question
+and exit.
+
+### 2. One command that tells you if a paper is usable at all
+
+```bash
+litbench assist specs/bosoni2024-si-diamond.yaml --site site/lumi.yaml
+```
+
+Answers the question a person actually has — *can this paper be benchmarked,
+and if not, why not?* — in one read-only pass. It checks what the paper stated,
+runs the deterministic physics validators, decides whether the functional is
+even comparable to our potentials (§4.3), works out how the structure would
+resolve, lists the protocol parameters litbench would have to choose (§4.1),
+prices the run in GCD-seconds (§9), and reads any results already collected.
+
+**It spends nothing and submits nothing**, which is what makes it the safe
+first thing to run on an unfamiliar paper. Every blocker names what would
+change the answer.
+
+```
+■ NOT RUNNABLE — 1 blocker(s). Each names what would change the answer.
+
+✗ mace-mp-0: functional_out_of_distribution
+    the paper used PW91 and the potential was trained on PBE+PBE+U.
+    → Use a potential trained on this functional, or pass
+      --allow-functional-mismatch and label every number with it.
+```
+
+`--out report/assist/<name>.md` also writes the briefing as markdown.
+
+### 3. Paper in, spec out, human checks it
+
+This is the loop the project exists for. **Agent 1 of 4 is live**; the other
+three still raise.
 
 ```bash
 uv sync --extra resolve --extra dev --extra extract   # pypdf, once
 litbench extract papers/some-paper.pdf --out specs/proposed.yaml
-litbench review  specs/proposed.yaml                  # the S6.2 human gate
+litbench review  specs/proposed.yaml                  # the §6.2 human gate
 litbench review  specs/proposed.yaml --approve        # records who, and when
 ```
 
-`extract` reads the PDF (cached by content hash), sends the abstract plus the
-methods section to a vision-capable open-weight model on **Aitta**, and writes
-a proposed `BenchmarkSpec` in which every `stated` field carries a **verbatim
-evidence span that has been checked against the source text**. A field whose
-quote is not in the paper is downgraded to `missing` and reported — that check
-is the only defence that does not itself depend on the model being honest.
+`extract` reads the PDF (cached by content hash) and makes **two** calls to an
+open-weight model on **Aitta**: the methods section for method fields, the
+front matter for observables. Two calls rather than one because they have
+different failure modes and §7 M4 wants them scored separately — and because
+one combined call over a 14k-character window exceeded Aitta's gateway timeout
+(HTTP 504) while two ~6k calls finish comfortably.
 
-It is a **proposal**, not a result. Nothing downstream may use it until a
-human has looked at it.
+It prints what it found, field by field:
+
+```
+ekuma2012-srtio3.pdf: 11 pages, 46595 chars; two calls to qwen3.6-27b
+  functional    stated           generalized gradient approximation (GGA)
+  cutoff        not_applicable   LCAO formalism
+  lattice_a     stated    3.92   Our predicted, equilibrium lattice constant is 3.92 Å
+  B0            stated    183    bulk modulus of 183 GPa
+  kpoints       missing
+
+2 field(s) discarded: the model quoted evidence that is not in the paper.
+```
+
+Three properties worth knowing before trusting it:
+
+- **`missing` is a first-class answer**, and the prompt works to make it
+  attractive. A model that helpfully fills in "400 eV" because papers usually
+  say 400 eV does not produce a slightly-wrong benchmark — it produces a
+  fabricated measurement of literature completeness, which is §7 M6's actual
+  deliverable. Note the extractor returned `"generalized gradient
+  approximation (GGA)"` verbatim rather than expanding it to PBE: that
+  restraint is the whole ballgame, because this paper's functional is PW91.
+- **Every `stated` field's evidence span is checked verbatim against the
+  source.** A field whose quote is not in the paper is downgraded to `missing`
+  and reported. This is the only defence that does not itself depend on the
+  model being honest — it can invent a plausible value, a plausible unit and a
+  plausible sentence, but it cannot make that sentence appear in the PDF.
+- **The output is a proposal, not a result.** Nothing downstream may use it
+  until a human has looked at it.
 
 Needs `AITTA_API_KEY` in an untracked `.env` (control plane only, §5.1). Token
 from `https://aitta-auth.csc.fi/myToken`.
@@ -207,9 +303,9 @@ python -m litbench.agents.text_extractor.eval \
 ```
 
 §7 M4's acceptance criterion, per field. `missed` and `fabricated` are
-deliberately never averaged: a miss usually means the text window was too
-narrow, a fabrication means the prompt let the model be helpful. First
-measured run, one paper:
+deliberately never averaged into one "accuracy": a miss usually means the text
+window was too narrow, a fabrication means the prompt let the model be
+helpful, and they call for opposite fixes. Measured, one paper:
 
 | | |
 |---|---:|
@@ -218,50 +314,12 @@ measured run, one paper:
 | precision on stated | 83.3% |
 | **fabrication rate** | **0.0%** |
 
-One paper is not an evaluation. It says the harness works, not that the agent
-does.
+The two misses were `kpoints` and `eos_fit_form` — both stated in parts of the
+paper outside the window sent to the model, which is a retrieval problem, not
+a reasoning one.
 
-### 2. PDF → spec → human check
-
-```bash
-uv sync --extra resolve --extra dev --extra extract      # pypdf, once
-litbench extract papers/some-paper.pdf --out specs/proposed.yaml
-litbench review specs/proposed.yaml
-```
-
-`extract` is **agent 1 of 4** (§4.7): it reads the paper's *text* and returns
-method fields, the system, and observables stated in prose or tables. Figures
-are agent 2's job and are not read.
-
-It prints what it found, field by field, with the source tag each field
-carries:
-
-```
-ekuma2012-srtio3.pdf: 11 pages, 46595 chars (pypdf); two calls to qwen3.6-27b
-          field  source            value                     evidence
-     functional  stated            generalized gradient approximation (GGA)
-        cutoff   not_applicable                              LCAO formalism
-     spacegroup  stated            221                       Pm̄3m
-        kpoints  missing
-```
-
-Three properties worth knowing before you trust the output:
-
-- **`missing` is a first-class answer, and the prompt works to make it
-  attractive.** A model that helpfully fills in "400 eV" because papers
-  usually say 400 eV does not produce a slightly-wrong benchmark — it
-  produces a fabricated measurement of literature completeness, which is
-  §7 M6's actual deliverable.
-- **Every `stated` field's evidence span is verified verbatim against the
-  source text.** A field whose quote is not in the paper is downgraded to
-  `missing` and reported as a hallucination, per §7 M4. This is the only
-  defence that does not itself depend on the model being honest: it can
-  invent a plausible value, a plausible unit and a plausible sentence, but it
-  cannot make that sentence appear in the PDF.
-- **The output is a proposal, not a result.** `litbench review` is the §6.2
-  gate, and nothing downstream may use an unreviewed spec.
-
-Needs `AITTA_API_KEY` in an untracked `.env` — control plane only (§5.1).
+**One paper is not an evaluation.** It says the harness works, not that the
+agent does.
 
 ### 3. The short path — one command, a few minutes, real numbers
 
@@ -282,7 +340,7 @@ make bench-quick PICK_YES=--yes                   # non-interactive (CI, cron)
 make bench-quick ALLOCATION_GPU_HOURS=5000        # size the corpus estimate against your grant
 ```
 
-### 6. The long path — the same thing, one step at a time
+### 4. The long path — the same thing, one step at a time
 
 Each of these is a real command you can stop at, inspect, and resume from.
 
@@ -309,7 +367,7 @@ litbench score   results.json --out report/
 writes and stops unless you pass `--execute`, and re-running it is a no-op
 (§5.4) — a task whose `provenance.json` exists is already done.
 
-### 6. Resolving a structure from a database
+### 5. Resolving a structure from a database
 
 The `prototype_generated` and `cif_in_si` paths are offline. The OPTIMADE path
 reaches the network, so it needs an explicit opt-in and lives only on the
@@ -391,6 +449,7 @@ else's outage stops being read.
 | **M0.5 vertical slice** | Bosoni et al. Si diamond, real extraction at L0 from the study's machine-readable record, run end to end on LUMI with a verdicted deviation |
 | **M3 OPTIMADE resolver** | live against Materials Project + Alexandria; refuses on ambiguity, and the refusal is demonstrated on real data (Si/227 is both diamond and a clathrate) |
 | **M0.5 closed** | the same trace on an *ordinary* paper (Ekuma et al., SrTiO₃) — which litbench classified `functional_out_of_distribution` and refused to score by default |
+| **M4 agent 1** | `litbench extract paper.pdf --out spec.yaml` reads a real PDF and proposes a spec: precision 1.00, recall 0.86, **zero fabrications** against the hand annotation (n=1) |
 | **Aitta / vision** | 22 models; a vision model read V₀, E_min and the point count off an E(V) curve exactly right in 26 s |
 
 Built and tested: the schema and validators, structure generation and the

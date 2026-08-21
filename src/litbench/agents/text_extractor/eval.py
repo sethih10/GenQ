@@ -126,7 +126,7 @@ def _tokens(value: Any) -> set[str]:
     return {w for w in words if w not in _STOPWORDS}
 
 
-def _values_agree(gold: Any, agent: Any, rel_tol: float = 0.005) -> bool:
+def _values_agree(gold: Any, agent: Any, rel_tol: float = 0.005, field: str = "") -> bool:
     """Whether two answers are the same answer.
 
     Numbers compare to `rel_tol`, which absorbs rounding and unit formatting
@@ -141,12 +141,31 @@ def _values_agree(gold: Any, agent: Any, rel_tol: float = 0.005) -> bool:
     rather than extraction.
 
     Not lenient enough to merge two real answers: "PBE" and "LDA" share no
-    tokens, and neither do "PW91 (Perdew and Wang 1992)" and "generalized
-    gradient approximation (GGA)" -- a disagreement the eval must keep
-    reporting, because it is the one that decides `functional_out_of_distribution`.
+    tokens.
+
+    **The functional is the exception, and it needs the canonical normaliser
+    rather than token overlap.** Gold "PW91 (Perdew and Wang 1992)" against
+    agent "GGA potential given by Perdew and Wang" is one answer written two
+    ways, and they overlap in only two tokens. Grading that as a disagreement
+    would penalise the extractor for being less terse than the annotator --
+    while the pipeline itself, in `score/outcome.py`, already treats both as
+    PW91 when deciding whether the paper is scorable at all. Using a stricter
+    test here than the pipeline applies would report a working extractor as
+    broken.
     """
     if gold is None or agent is None:
         return gold is None and agent is None
+
+    if field == "functional":
+        from litbench.score.outcome import UNKNOWN, functional_family
+
+        gold_family = functional_family(str(gold))
+        agent_family = functional_family(str(agent))
+        if gold_family != UNKNOWN or agent_family != UNKNOWN:
+            # "GGA" resolving to UNKNOWN on one side and PW91 on the other is
+            # a REAL disagreement -- it is exactly the abstract-vs-section-II
+            # trap this paper contains -- so it is reported, not merged.
+            return gold_family == agent_family
     if isinstance(gold, (int, float)) and isinstance(agent, (int, float)):
         if not isinstance(gold, bool) and not isinstance(agent, bool):
             scale = max(abs(float(gold)), 1e-9)
@@ -183,7 +202,7 @@ def score_extraction(
             verdict, note = "missed", "the paper states this; the agent did not report it"
         elif as_ == "stated" and gs in ("missing", "not_applicable"):
             verdict, note = "fabricated", f"agent claims stated, gold says {gs}"
-        elif gs == "stated" and as_ == "stated" and not _values_agree(gv, av):
+        elif gs == "stated" and as_ == "stated" and not _values_agree(gv, av, field=name):
             verdict, note = "wrong_value", ""
         elif gs != as_:
             verdict, note = "tag_differs", f"gold {gs}, agent {as_}"

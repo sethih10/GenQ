@@ -126,7 +126,7 @@ class LLMConfig:
     # empty string with no error -- see the module docstring. Headroom here is
     # not generosity, it is the difference between an extraction and a
     # fabricated set of `missing` fields.
-    max_tokens: int = 12000
+    max_tokens: int = 6000
     temperature: float = 0.0
     vision: bool = False
 

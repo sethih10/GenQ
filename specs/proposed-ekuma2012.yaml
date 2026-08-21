@@ -13,25 +13,25 @@ system:
 method:
   code:
     source: stated
-    value: Ames Laboratory package
+    value: electronic structure package from the Ames Laboratory
     evidence: In this work, we utilize the electronic structure package from the Ames
-      Laboratory of the US Department of Energy (DOE), Ames, Iowa [ 71].
+      Laboratory of the US Department of Energy (DOE), Ames, Iowa [71].
   functional:
     source: stated
-    value: generalized gradient approximation (GGA)
-    evidence: Our non-relativistic calculations employed a generalized gradient approximation
-      (GGA) potential
+    value: generalized gradient approximation (GGA) potential given by Perdew and
+      Wang
+    evidence: We employ the generalized gradient approximation (GGA) potential given
+      by Perdew and Wang [72].
   all_electron:
     source: missing
   cutoff:
     source: not_applicable
-    evidence: linear combination of atomic orbitals (LCAO) formalism
   kpoints:
     source: missing
   smearing:
     source: missing
   hubbard_u:
-    source: not_applicable
+    source: missing
 protocol:
   workflow: equation_of_state
   params: {}
@@ -45,7 +45,7 @@ observables:
   value: 183
   unit: GPa
   source: stated
-  evidence: bulk modulus of 183 GPa.
+  evidence: bulk modulus of 183 GPa
 provenance:
   extracted_from: papers/ekuma2012-srtio3.pdf
   extracted_sha256: d8f325e515aef127f2ef6eba2e6edea0c23767a296d1e0b59c08c19589e05098

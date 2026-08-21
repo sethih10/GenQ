@@ -260,9 +260,10 @@ wrote it.
     whole `nvidia-cu13` stack. Corrected in `NOTES/rocm-compat.md`.
 
 ### Interface-only (deliberately — a stub that makes a real call is worse than no stub)
-`agents/text_extractor/`, `agents/vlm_extractor/`, `agents/critic/`,
-`agents/localizer/`. Each satisfies a Protocol contract in `extract/`/`validate/`
-and raises `NotImplementedError`. Nothing outside `agents/` imports past the
+`agents/vlm_extractor/`, `agents/critic/`, `agents/localizer/`. Each satisfies
+a Protocol contract in `extract/`/`validate/` and raises
+`NotImplementedError`. **`agents/text_extractor/` is now real** — it is the
+worked example the other three should copy. Nothing outside `agents/` imports past the
 contract, so M4 can iterate on prompts without moving pipeline code (§4.7.1).
 
 ---

@@ -66,6 +66,8 @@ cd /users/harshise/benchmarking-agent/GenQ
   **Control plane only — never in a job script (§5.1).**
 
 ```bash
+litbench chat                                  # ask it anything, in words
+litbench assist <spec> --site site/lumi.yaml   # can this paper be run, and why not
 make doctor        # what is broken and the exact fix for each
 make test          # 194 control-plane tests, offline
 make test-compute  # 181 in-image tests, CPU, no allocation
@@ -109,6 +111,16 @@ Each of these cost real time and is a live constraint, not history:
 - **Aitta's thinking mode silently returns `content: ""`** if reasoning eats
   the token budget. An empty extraction is indistinguishable from a `missing`
   field. Pass `chat_template_kwargs: {"enable_thinking": false}`.
+- **The extraction window is where extraction errors come from.** A window too
+  narrow by 5000 characters produced three fabricated `missing` fields with no
+  error and no warning. When an extraction looks under-informative, suspect
+  the window before the model.
+- **The gold set was wrong and the agent was right**, on two fields. The human
+  annotated from an ar5iv rendering; the agent read the PDF. **Annotate from
+  the artefact the extractor reads.**
+- **`temperature=0` is not deterministic** on an MoE model. Two runs quoted
+  different evidence spans for the same fields. M4's eval needs repeats, not
+  one pass.
 
 The pattern: **four of the worst defects were found by two-second tests
 against ASE's EMT calculator or a fake provider, after surviving a container
@@ -119,7 +131,7 @@ code, including by the person who wrote it. Write the test.
 
 ## Do this next
 
-**1. M4 — agents 2, 3 and 4.** Agent 1 is live (`NOTES/agent1-first-run.md`).
+**1. M4 — agents 2, 3 and 4.** Agent 1 is live (`NOTES/agent1-first-extraction.md`).
 What it taught, before you write the next one:
 
 - **The evidence-span check is what makes any of this trustworthy.** Verify
@@ -141,6 +153,10 @@ Still true and still unblocked:
   the pipeline. `NOTES/lemat-integration.md` has the reasoning.
 - `agents/<name>/agent.py` implements a `Protocol` in `extract/`/`validate/`.
   Nothing outside `agents/` imports past that contract (§4.7.1).
+- Agent 2 needs `plot_filter.py` first — §4.7 is explicit that deferring the
+  filter makes the VLM agent grade itself against irrelevant figures.
+- Agent 3 (critic) would have caught, automatically, the run-to-run
+  disagreement a human caught by hand today.
 
 **2. Grow the gold set.** One paper is not a distribution. Keep selecting
 *before* reading, and keep papers that violate the criteria — recording their

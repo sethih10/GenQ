@@ -8,10 +8,11 @@ system:
   prototype: null
   spacegroup:
     value: 221
-    source: inferred_from_convention
-    evidence: NEVER STATED. The paper says only "cubic SrTiO3 perovskite" (abstract).
-      Pm-3m (221) is the conventional cubic perovskite aristotype; no space group,
-      Wyckoff positions or CIF appear anywhere in the paper.
+    source: stated
+    evidence: 'II. METHODS AND COMPUTATIONAL DETAILS ... STO has the simple cubic
+      (O 1 h - Pm¯ 3m) perovskite structure[55], with Sr atom sitting at the origin,
+      Ti at the body center and three oxygen atoms at the three face centers[56].
+      CORRECTED: first pass said inferred_from_convention.'
   structure_source:
     kind: composition_spacegroup_lattice
     resolver: optimade
@@ -50,10 +51,11 @@ system:
       evidence: cubic
 method:
   code:
-    source: missing
-    evidence: No program is named anywhere in the paper. The formalism is described
-      (LCAO with even-tempered Gaussian orbitals, solved by the Bagayoko-Zhao-Williams
-      method) but the code is not.
+    value: Ames Laboratory electronic structure package
+    source: stated
+    evidence: 'In this work, we utilize the electronic structure package from the
+      Ames Laboratory of the US Department of Energy (DOE), Ames, Iowa [71]. CORRECTED:
+      first pass said missing.'
   functional:
     value: PW91 (Perdew and Wang 1992)
     source: stated
@@ -74,6 +76,13 @@ method:
   hubbard_u:
     source: not_applicable
     evidence: no +U used
+  kpoints:
+    value: null
+    source: missing
+    evidence: 'STATED but not representable: ''based on 56 special k points in the
+      irreducible Brillouin zone (IBZ)''. S7 M2 canonicalises k-points as a density
+      in A^-1; a count over the IBZ is not convertible without the cell. Recorded
+      as missing for compute, flagged in gold/papers/.'
 protocol:
   workflow: equation_of_state
   params:

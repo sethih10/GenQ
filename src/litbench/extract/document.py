@@ -173,90 +173,40 @@ def method_section(text: str, max_chars: int = 12000) -> Optional[str]:
 
 
 def observable_window(text: str, max_chars: int = 6000) -> str:
-    """Where a paper states its results: the abstract, and the opening of the
-    introduction where they are almost always previewed again.
+    """The slice an extractor should read for *reported values*.
 
-    Measured: handed only the methods section, the extractor correctly returned
-    every method field and reported every observable as `missing` -- because
-    SrTiO3's lattice constant and bulk modulus are in its *abstract*. Reporting
-    `missing` for a value stated in the paper's second sentence is the exact
-    error S7 M6's headline number cannot survive.
+    The front of the paper: title, abstract, and usually the introduction's
+    summary of results. That is where a paper previews what it found, and for
+    the M0.5 ordinary paper it is the only place the lattice constant and bulk
+    modulus appear at all.
     """
     return text[:max_chars]
 
 
-def method_window(text: str, max_chars: int = 6000) -> tuple[str, str]:
-    """Where a paper states how it calculated. Falls back to the head of the
-    paper when no methods heading matches -- and says so, because a caller that
-    knows it got the fallback can send the whole paper instead."""
+def method_window(text: str, max_chars: int = 14000) -> tuple[str, str]:
+    """The slice an extractor should read for *method fields*, and its label.
+
+    **Window size is measured, not chosen.** At 9000 characters the extractor
+    returned `functional: "GGA"`, `kpoints: missing` and `eos_fit_form:
+    missing` on the M0.5 ordinary paper. All three are stated in that paper --
+    "the GGA potential given by Perdew and Wang 1992", "56 special k points in
+    the IBZ", "Murnaghan's equation of state" -- and all three fell outside the
+    slice. The model was answering correctly about text it had never been
+    shown.
+
+    That is the most instructive failure this pipeline has produced, because
+    it is invisible from the output: three fabricated `missing` fields, no
+    error, no warning, and a plausible-looking spec. S7 M6's headline number
+    is a *count of missing fields*, so this failure mode corrupts the
+    project's primary result while looking like a clean run.
+
+    **When an extraction looks under-informative, suspect the window before
+    the model.**
+
+    Falls back to the head of the paper when no methods heading matches, and
+    says which it did -- a wrong slice is worse than a wide one.
+    """
     section = method_section(text, max_chars=max_chars)
-    if section is None:
-        return text[:max_chars], "no methods heading found; used the front matter"
-    return section, "methods section"
-
-
-def extraction_window(text: str, max_chars: int = 14000) -> tuple[str, str]:
-    """The slice of a paper agent 1 should read, and a label saying which.
-
-    Method fields and observables live in different places, and sending only
-    one of them costs real accuracy -- measured: handed just the methods
-    section, the extractor correctly returned every method field and reported
-    every observable as `missing`, because SrTiO3's lattice constant and bulk
-    modulus are in its *abstract*. Reporting `missing` for a value the paper
-    states in its second sentence is the exact error S7 M6's headline number
-    cannot survive.
-
-    So: the front matter (title, abstract, and the opening of the
-    introduction, where results are almost always previewed) plus the methods
-    section. Falls back to the head of the paper when no methods heading
-    matches -- and says so, because a caller that knows it got the fallback
-    can send the whole paper instead.
-    """
-    front = text[:4000]
-    section = method_section(text, max_chars=max_chars - len(front))
-    if section is None:
-        return text[:max_chars], "front matter (no methods heading found)"
-    return f"{front}\n\n[...]\n\n{section}", "front matter + methods section"
-
-
-def extraction_window(text: str, abstract_chars: int = 4000, method_chars: int = 20000) -> str:
-    """The slice of a paper agent 1 should read.
-
-    Not the methods section alone, and not the whole paper.
-
-    Measured on the M0.5 ordinary paper: sending only the detected methods
-    section returned every observable as `missing` -- correctly, because
-    SrTiO3's lattice constant and bulk modulus are in its **abstract**, and
-    the methods section genuinely does not state them. A narrower window does
-    not make an extractor more careful; it manufactures `missing` fields, and
-    S7 M6's headline number is a count of exactly those.
-
-    So: the front of the paper (title, abstract, and usually the introduction's
-    summary of results) plus the methods section. Method fields live in the
-    second, reported values in the first, and neither window alone can produce
-    a complete spec.
-
-    The whole paper would also work and is what `--whole-paper` does. It costs
-    more tokens, and on a long paper it buries the two regions that matter in
-    twenty pages of discussion -- which is a different way to lose a field.
-
-    **The window sizes were measured, not chosen.** At `method_chars=9000` the
-    extractor returned `functional: "GGA"`, `kpoints: missing` and
-    `eos_fit_form: missing` on the M0.5 ordinary paper. All three are stated
-    in that paper -- "the GGA potential given by Perdew and Wang 1992", "56
-    special k points in the IBZ", "Murnaghan's equation of state" -- and all
-    three fell outside the slice. The model was answering correctly about text
-    it had never been shown.
-
-    That is the most instructive failure this pipeline has produced so far,
-    because it is invisible from the output: three fabricated `missing` fields
-    with no error, no warning, and a plausible-looking spec. **When an
-    extraction looks under-informative, suspect the window before the model.**
-    """
-    front = text[:abstract_chars]
-    section = method_section(text, max_chars=method_chars)
-    if section is None:
-        return text[: abstract_chars + method_chars]
-    if section.startswith(front[: min(len(front), 200)]):
-        return text[: abstract_chars + method_chars]
-    return f"{front}\n\n[... omitted ...]\n\n{section}"
+    if section is not None:
+        return section, "methods section"
+    return text[:max_chars], "head of paper (no methods heading found)"

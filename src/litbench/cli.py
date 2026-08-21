@@ -64,8 +64,6 @@ def extract(
     from litbench.extract.document import (
         DocumentError,
         load_pdf,
-        method_window,
-        observable_window,
     )
 
     # Control plane only, and the key never leaves it (S5.1).
@@ -77,21 +75,20 @@ def extract(
         console.print(f"[red]cannot read {paper}:[/red] {exc}")
         raise typer.Exit(code=2)
 
-    if whole_paper:
-        text, scope, obs_text = document.text, "whole paper", document.text
-    else:
-        text, scope = method_window(document.text)
-        obs_text = observable_window(document.text)
-
+    # The agent owns its own windowing -- it needs two different slices and
+    # only it knows which. The CLI pre-sliced as well for one revision, and
+    # the double cut silently halved the methods window to 6000 characters,
+    # which discarded three correct fields. One owner per decision.
     console.print(
         f"[dim]{paper.name}: {document.n_pages} pages, {len(document.text)} chars "
-        f"({document.loader}); two calls to {model} -- {len(text)} chars ({scope}) "
-        f"for method fields, {len(obs_text)} chars (front matter) for observables[/dim]"
+        f"({document.loader}); two calls to {model}[/dim]"
     )
 
     agent = TextExtractorAgent(model=model)
     with console.status(f"extracting with {model}..."):
-        result = agent.extract_full(text, target=target, observable_text=obs_text)
+        result = agent.extract_full(
+            document.text if not whole_paper else document.text, target=target
+        )
 
     table = Table(title=f"extracted from {paper.name}")
     table.add_column("field")
@@ -114,6 +111,16 @@ def extract(
             f"[red]{evidence}[/red]" if report.evidence_verified is False else evidence,
         )
     console.print(table)
+
+    if result.unrepresentable:
+        console.print(
+            f"\n[yellow]{len(result.unrepresentable)} field(s) stated but not "
+            "representable:[/yellow] the paper says them and the quote checks out, but "
+            "litbench's canonical units cannot hold the value. This is NOT the same as "
+            "`missing`, and the distinction is what S7 M6 measures."
+        )
+        for report in result.unrepresentable:
+            console.print(f"  [dim]{report.name}: {report.note}[/dim]")
 
     if result.hallucinated:
         console.print(
@@ -475,6 +482,255 @@ def pick(
             console.print("[yellow]nothing selected[/yellow]")
             raise typer.Exit(code=1)
     console.print("[green]selection confirmed[/green]")
+
+
+@app.command()
+def chat(
+    model: str = typer.Option("qwen3.6-27b", help="registry key in agents/llm.py"),
+    ask: Optional[str] = typer.Option(
+        None, "--ask", help="one question, then exit (for scripts and demos)"
+    ),
+) -> None:
+    """Talk to litbench.
+
+    A tool-calling assistant over litbench's own functions. Ask "can we
+    benchmark the SrTiO3 paper?" or "why did it refuse silicon?" and it calls
+    the same deterministic code the CLI does, then answers in a sentence.
+
+    **The model chooses which tool to call. It does not do the physics.** The
+    protocol lock, the validators, the functional check and the structure
+    resolver are ordinary litbench code; the LLM is a front end to them. An LLM
+    deciding whether a cutoff is reasonable is the "looks about right" state
+    S0 rules out.
+
+    It cannot submit jobs or spend allocation. It can tell you what a run would
+    cost and give you the command.
+    """
+    from litbench.agents.llm import LLMError, load_dotenv
+    from litbench.chat import SYSTEM_PROMPT, chat_once
+
+    load_dotenv()
+
+    def show_tool(name: str, arguments: dict) -> None:
+        rendered = ", ".join(f"{k}={v!r}" for k, v in arguments.items())
+        console.print(f"[dim]  · {name}({rendered})[/dim]")
+
+    messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+    def turn(question: str) -> None:
+        nonlocal messages
+        messages.append({"role": "user", "content": question})
+        try:
+            with console.status("[dim]thinking...[/dim]"):
+                answer, messages = chat_once(messages, model=model, on_tool=show_tool)
+        except LLMError as exc:
+            console.print(f"[red]{exc}[/red]")
+            return
+        except Exception as exc:  # a chat that dies on one bad turn is useless
+            console.print(f"[red]{type(exc).__name__}: {exc}[/red]")
+            return
+        console.print(f"\n{answer}\n")
+
+    if ask:
+        turn(ask)
+        return
+
+    console.print("[bold]litbench[/bold] — ask about a paper, a potential, or a result.")
+    console.print(
+        "[dim]e.g. \"which specs do we have?\" · \"can we benchmark SrTiO3?\" · "
+        "\"why was silicon refused?\"[/dim]"
+    )
+    console.print("[dim]Ctrl-D or 'exit' to leave. It cannot spend allocation.[/dim]\n")
+
+    while True:
+        try:
+            question = typer.prompt("you", prompt_suffix=" › ")
+        except (EOFError, KeyboardInterrupt, typer.Abort):
+            console.print("\n[dim]bye[/dim]")
+            return
+        if question.strip().lower() in {"exit", "quit", ":q"}:
+            console.print("[dim]bye[/dim]")
+            return
+        if not question.strip():
+            continue
+        turn(question)
+
+
+@app.command()
+def assist(
+    spec_path: Path = typer.Argument(..., help="BenchmarkSpec YAML"),
+    site_path: Optional[Path] = typer.Option(None, "--site", help="site/*.yaml"),
+    registry: Optional[Path] = typer.Option(None, help="potentials registry JSON"),
+    out: Optional[Path] = typer.Option(None, help="also write a markdown briefing here"),
+) -> None:
+    """Can this paper be benchmarked, and if not, why not?
+
+    One read-only pass over everything litbench knows how to check: what the
+    paper stated, what the deterministic physics validators say, whether the
+    functional is comparable to our potentials at all (S4.3), how the
+    structure would resolve, which protocol parameters litbench would have to
+    choose (S4.1/S4.4), what a run would cost in GCD-seconds (S9), and any
+    results already collected.
+
+    **Spends nothing and submits nothing**, which is what makes it the first
+    thing to run on an unfamiliar paper.
+    """
+    from litbench.assist import assess
+
+    spec = _load_spec(spec_path)
+    site = SiteConfig.load(site_path) if site_path else None
+    potentials = None
+    if site is not None:
+        from litbench.potentials.registry import PotentialRegistry
+
+        registry_path = registry or Path(site.model_cache) / "registry.json"
+        if registry_path.exists():
+            potentials = PotentialRegistry.load(registry_path)
+
+    manifest = results_root = None
+    run_dir = Path("runs") / spec.spec_id
+    if site is not None and (run_dir / "manifest.json").exists():
+        manifest = Manifest.load(run_dir / "manifest.json")
+        results_root = Path(site.project_root) / "results"
+
+    a = assess(spec, site=site, registry=potentials, results_root=results_root, manifest=manifest)
+
+    # --- header ---------------------------------------------------------
+    paper = spec.paper
+    ident = paper.doi or paper.arxiv or "no identifier"
+    console.print()
+    console.print(f"[bold]{spec.spec_id}[/bold]  [dim]{ident}[/dim]")
+    known, total = a.completeness()
+    console.print(
+        f"[dim]{spec.system.formula} · {spec.protocol.workflow} · "
+        f"{known}/{total} method fields stated · "
+        f"{len(a.observables)} observable(s) reported[/dim]"
+    )
+
+    # --- the verdict, first, because it is what was asked ----------------
+    console.print()
+    if a.runnable:
+        console.print("[green]■ RUNNABLE[/green] — nothing blocks a benchmark run.")
+    else:
+        console.print(
+            f"[red]■ NOT RUNNABLE[/red] — {len(a.blockers)} blocker(s). "
+            "Each names what would change the answer."
+        )
+
+    # --- findings --------------------------------------------------------
+    marks = {
+        "block": ("[red]✗[/red]", "red"),
+        "warn": ("[yellow]![/yellow]", "yellow"),
+        "note": ("[cyan]·[/cyan]", "cyan"),
+        "ok": ("[green]✓[/green]", "green"),
+    }
+    console.print()
+    for finding in sorted(a.findings, key=lambda f: ["block", "warn", "note", "ok"].index(f.level)):
+        mark, colour = marks[finding.level]
+        console.print(f"{mark} [{colour}]{finding.title}[/{colour}]")
+        if finding.detail:
+            console.print(f"    [dim]{finding.detail}[/dim]")
+        if finding.fix:
+            console.print(f"    [dim]→ {finding.fix}[/dim]")
+
+    # --- what it would cost ----------------------------------------------
+    if a.grid_points:
+        seconds = a.gcd_seconds()
+        console.print()
+        console.print(
+            f"[bold]cost[/bold]  {a.grid_points} sweep point(s) in one batched task "
+            f"≈ [bold]{seconds:.0f} GCD-seconds[/bold] "
+            f"({seconds / 60:.1f} min) at the measured "
+            f"{FIRST_POINT_SECONDS_LABEL}"
+        )
+
+    # --- results, if any --------------------------------------------------
+    if a.results:
+        from litbench.score.quick import compare_to_reference
+
+        rows = compare_to_reference(a.results, a.references, tuple(a.references))
+        if rows:
+            table = Table(title="already measured")
+            for column in ("observable", "reference", "computed", "deviation", "bound", "verdict"):
+                table.add_column(column, justify="right" if column != "observable" else "left")
+            for row in rows:
+                table.add_row(
+                    row["observable"],
+                    f"{row['reference']:.4g}",
+                    f"{row['computed_mean']:.4g}",
+                    f"{row['deviation_pct']:+.2f}%",
+                    f"±{row['protocol_bound_pct']:.2f}%",
+                    row["verdict"],
+                )
+            console.print()
+            console.print(table)
+
+    # --- what to do next --------------------------------------------------
+    console.print()
+    console.print("[bold]next[/bold]")
+    if a.blockers:
+        console.print("  Resolve the ✗ above, or record this paper's outcome and move on —")
+        console.print("  a paper that cannot be run is a measurement, not a failure (S0).")
+    elif not spec.provenance.reviewed_by:
+        console.print(f"  litbench review {spec_path} --approve")
+    elif not a.results:
+        console.print(
+            f"  litbench compile {spec_path} --site {site_path} --potential <name> "
+            f"--out runs/{spec.spec_id}"
+        )
+    else:
+        console.print("  Results are in. `litbench collect` refreshes them; the run is idempotent.")
+
+    if out:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(_assist_markdown(spec, a))
+        console.print(f"\n[green]briefing written to {out}[/green]")
+
+
+FIRST_POINT_SECONDS_LABEL = "18.4 s first point + 0.4 s each after (NOTES/gcd-timing.md)"
+
+
+def _assist_markdown(spec, a) -> str:
+    known, total = a.completeness()
+    lines = [
+        f"# {spec.spec_id}",
+        "",
+        f"- **paper**: {spec.paper.doi or spec.paper.arxiv or 'no identifier'}",
+        f"- **system**: {spec.system.formula}",
+        f"- **workflow**: {spec.protocol.workflow}",
+        f"- **method fields stated**: {known}/{total}",
+        f"- **verdict**: {'RUNNABLE' if a.runnable else 'NOT RUNNABLE'}",
+        "",
+        "## Findings",
+        "",
+        "| | finding | fix |",
+        "|---|---|---|",
+    ]
+    symbol = {"block": "✗", "warn": "!", "note": "·", "ok": "✓"}
+    for finding in a.findings:
+        lines.append(
+            f"| {symbol[finding.level]} | **{finding.title}**"
+            + (f"<br/>{finding.detail}" if finding.detail else "")
+            + f" | {finding.fix} |"
+        )
+    if a.sweep_axes:
+        lines += [
+            "",
+            "## Protocol parameters litbench must choose (S4.1)",
+            "",
+            *(f"- `{axis}`" for axis in a.sweep_axes),
+            "",
+            f"{a.grid_points} sweep point(s) → ≈{a.gcd_seconds():.0f} GCD-seconds "
+            "in one batched task (S5.2).",
+        ]
+    lines += [
+        "",
+        "---",
+        "",
+        "*Generated by `litbench assist`. Read-only: nothing was submitted and no "
+        "allocation was spent.*",
+    ]
+    return "\n".join(lines)
 
 
 @app.command()

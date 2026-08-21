@@ -56,6 +56,10 @@ class FieldReport:
     value: Any = None
     evidence_verified: Optional[bool] = None
     note: str = ""
+    # The paper stated this, verifiably, and the schema cannot hold the value.
+    # A distinct outcome from both "stated" and "missing" -- see
+    # TextExtractorAgent._coerce.
+    unrepresentable: bool = False
 
 
 @dataclass
@@ -71,6 +75,10 @@ class ExtractionResult:
     @property
     def hallucinated(self) -> list[FieldReport]:
         return [r for r in self.reports if r.evidence_verified is False]
+
+    @property
+    def unrepresentable(self) -> list[FieldReport]:
+        return [r for r in self.reports if r.unrepresentable]
 
 
 class TextExtractorAgent:
@@ -88,23 +96,14 @@ class TextExtractorAgent:
     # --- the full result, which the CLI wants ------------------------------
 
     def extract_full(
-        self,
-        paper_text: str,
-        target: str | None = None,
-        observable_text: str | None = None,
+        self, paper_text: str, target: str | None = None
     ) -> ExtractionResult:
-        """Two calls, not one: method fields, then observables.
+        """Two calls: method fields from the methods section, reported values
+        from the front of the paper.
 
-        Split because Aitta's gateway times out (HTTP 504) around ~300 s and a
-        single combined call over a 14k-character window exceeded it, while
-        two ~6k calls each finish in ~4 minutes. It is also the better shape:
-        the two have different failure modes, and S7 M4 wants them reported
-        separately rather than pooled into one accuracy number.
-
-        `observable_text` defaults to `paper_text` but is usually a *different*
-        slice -- results are previewed in the abstract, methods are in section
-        II, and sending one where the other belongs is how a stated value gets
-        reported as `missing`.
+        Split because Aitta's gateway caps request duration -- one 24k-char
+        prompt 504s from the proxy while the model is still working -- and
+        because the two field classes live in different parts of a paper.
         """
         from litbench.agents.llm import chat, extract_json
         from litbench.agents.text_extractor.prompts import (
@@ -112,22 +111,36 @@ class TextExtractorAgent:
             method_prompt,
             observable_prompt,
         )
+        from litbench.extract.document import method_window, observable_window
 
-        # `target` is S6.1's L0/L1 human-supplied scope. Honouring it here
-        # keeps localization failure out of field-extraction accuracy, which
-        # is exactly why S4.7 makes the localizer a separate agent.
-        text = paper_text
+        # `target` is S6.1's L0/L1 human-supplied scope. Honouring it keeps
+        # localization failure out of field-extraction accuracy, which is why
+        # S4.7 makes the localizer a separate agent.
         if target:
             index = paper_text.lower().find(target.lower())
             if index != -1:
-                text = paper_text[index : index + 12000]
+                method_text = observable_text = paper_text[index : index + 14000]
+            else:
+                method_text = observable_text = paper_text[:14000]
+        else:
+            method_text, _ = method_window(paper_text)
+            observable_text = observable_window(paper_text)
 
+        # Verify evidence against the union of BOTH windows -- "the text we
+        # showed the model" is what the check is really asking about, and a
+        # model answering the methods call may legitimately quote a sentence
+        # it saw in the front matter. Verifying against one window at a time
+        # discarded a correct `formula` and `spacegroup`.
         result = ExtractionResult(method=MethodBlock())
 
-        method_response = chat(method_prompt(text), model=self.model, system=SYSTEM)
-        method_payload = extract_json(method_response.text)
-        haystack = _normalise_for_match(text)
+        method_payload, method_response = self._call(
+            chat, extract_json, method_prompt(method_text), SYSTEM
+        )
+        result.model = method_response.model
+        result.usage = dict(method_response.usage)
+        result.wall_seconds = method_response.wall_seconds
 
+        haystack = _normalise_for_match(method_text + "\n" + observable_text)
         method_fields: dict[str, Any] = {}
         for name, raw in (method_payload.get("method") or {}).items():
             parsed = self._to_field(name, raw, haystack, result)
@@ -137,19 +150,21 @@ class TextExtractorAgent:
         result.method = MethodBlock(
             **{k: v for k, v in method_fields.items() if k in allowed}
         )
-
         for name, raw in (method_payload.get("system") or {}).items():
             parsed = self._to_field(name, raw, haystack, result)
             if parsed is not None:
                 result.system[name] = parsed
 
-        obs_text = observable_text or paper_text
-        obs_response = chat(observable_prompt(obs_text), model=self.model, system=SYSTEM)
-        obs_payload = extract_json(obs_response.text)
-        obs_haystack = _normalise_for_match(obs_text)
+        observable_payload, observable_response = self._call(
+            chat, extract_json, observable_prompt(observable_text), SYSTEM
+        )
+        result.wall_seconds += observable_response.wall_seconds
+        for key, value in (observable_response.usage or {}).items():
+            if isinstance(value, (int, float)):
+                result.usage[key] = result.usage.get(key, 0) + value
 
-        for name, raw in (obs_payload.get("observables") or {}).items():
-            parsed = self._to_field(name, raw, obs_haystack, result)
+        for name, raw in (observable_payload.get("observables") or {}).items():
+            parsed = self._to_field(name, raw, haystack, result)
             if parsed is not None and parsed.value is not None:
                 result.observables.append(
                     {
@@ -160,14 +175,11 @@ class TextExtractorAgent:
                         "evidence": parsed.evidence,
                     }
                 )
-
-        result.model = method_response.model
-        result.usage = {
-            k: method_response.usage.get(k, 0) + obs_response.usage.get(k, 0)
-            for k in ("prompt_tokens", "completion_tokens", "total_tokens")
-        }
-        result.wall_seconds = method_response.wall_seconds + obs_response.wall_seconds
         return result
+
+    def _call(self, chat, extract_json, prompt: str, system: str):
+        response = chat(prompt, model=self.model, system=system)
+        return extract_json(response.text), response
 
     # --- the part that stops invention -------------------------------------
 
@@ -227,10 +239,70 @@ class TextExtractorAgent:
                 )
                 return Field.missing()
 
+        coerced, problem = self._coerce(name, value)
+        if problem:
+            # The paper DOES state this and the quote checks out -- the schema
+            # simply cannot hold the value. Recorded as its own outcome, not
+            # folded into `missing`: "the paper did not say" and "the paper
+            # said something our canonical units cannot express" are different
+            # facts about the literature, and S7 M6 reports the first.
+            result.reports.append(
+                FieldReport(
+                    name=name,
+                    source="missing",
+                    value=value,
+                    evidence_verified=verified,
+                    unrepresentable=True,
+                    note=problem,
+                )
+            )
+            return Field.missing()
+
         result.reports.append(
-            FieldReport(name=name, source=source, value=value, evidence_verified=verified)
+            FieldReport(name=name, source=source, value=coerced, evidence_verified=verified)
         )
-        return Field(value=value, source=SourceTag(source), evidence=evidence)
+        return Field(value=coerced, source=SourceTag(source), evidence=evidence)
+
+    @staticmethod
+    def _coerce(name: str, value: Any) -> tuple[Any, str]:
+        """Fit an extracted value to the schema's type, or say why it will not.
+
+        `MethodBlock.kpoints` is a `Field[float]` carrying a **density in
+        A^-1** -- S7 M2 is explicit: "in A^-1 not raw grid counts". Papers do
+        not write densities. They write "8x8x8 Monkhorst-Pack" or "56 special
+        k points in the IBZ", and converting either needs the reciprocal cell,
+        which the extractor does not have and must not guess.
+
+        So a stated-but-unconvertible k-point sampling is reported as such
+        rather than crashing the run or being coerced to a plausible number.
+        The schema is right and the paper is unconvertible; both are true, and
+        the gold annotation for the M0.5 ordinary paper predicted exactly this
+        collision before the extractor hit it.
+        """
+        from litbench.schema.spec import MethodBlock
+
+        annotation = MethodBlock.model_fields.get(name)
+        if annotation is None or value is None:
+            return value, ""
+        wants_number = name in {"cutoff", "kpoints", "smearing", "hubbard_u"}
+        if wants_number and not isinstance(value, (int, float)):
+            try:
+                return float(str(value).strip()), ""
+            except (TypeError, ValueError):
+                return None, (
+                    f"stated as {str(value)[:60]!r}, which is not a value the schema can "
+                    f"hold: {name} is canonically numeric (S7 M2 wants k-points as a "
+                    "density in A^-1, not a grid or a count) and converting it needs the "
+                    "cell. Recorded here, not guessed."
+                )
+        if name == "all_electron" and not isinstance(value, bool):
+            text = str(value).strip().lower()
+            if text in {"true", "yes"}:
+                return True, ""
+            if text in {"false", "no"}:
+                return False, ""
+            return None, f"stated as {str(value)[:40]!r}, not a boolean"
+        return value, ""
 
     @staticmethod
     def _evidence_in_source(evidence: Any, haystack: str) -> bool:

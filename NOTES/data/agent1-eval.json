@@ -1,13 +1,13 @@
 {
   "summary": {
-    "n_fields": 16,
-    "correct": 13,
-    "missed": 2,
+    "n_fields": 12,
+    "correct": 10,
+    "missed": 1,
     "fabricated": 0,
-    "wrong_value": 1,
-    "tag_differs": 0,
-    "precision_on_stated": 0.8333333333333334,
-    "recall_on_stated": 0.625,
+    "wrong_value": 0,
+    "tag_differs": 1,
+    "precision_on_stated": 1.0,
+    "recall_on_stated": 0.8571428571428571,
     "fabrication_rate": 0.0
   },
   "fields": [
@@ -17,24 +17,6 @@
       "agent_source": "stated",
       "gold_value": 183.0,
       "agent_value": 183,
-      "verdict": "correct",
-      "note": ""
-    },
-    {
-      "field": "B1",
-      "gold_source": "missing",
-      "agent_source": "missing",
-      "gold_value": null,
-      "agent_value": null,
-      "verdict": "correct",
-      "note": ""
-    },
-    {
-      "field": "V0",
-      "gold_source": "missing",
-      "agent_source": "missing",
-      "gold_value": null,
-      "agent_value": null,
       "verdict": "correct",
       "note": ""
     },
@@ -51,8 +33,8 @@
       "field": "code",
       "gold_source": "stated",
       "agent_source": "stated",
-      "gold_value": "electronic structure package from the Ames Laboratory",
-      "agent_value": "Ames Laboratory package",
+      "gold_value": "Ames Laboratory electronic structure package",
+      "agent_value": "electronic structure package from the Ames Laboratory",
       "verdict": "correct",
       "note": ""
     },
@@ -88,27 +70,27 @@
       "gold_source": "stated",
       "agent_source": "stated",
       "gold_value": "PW91 (Perdew and Wang 1992)",
-      "agent_value": "generalized gradient approximation (GGA)",
-      "verdict": "wrong_value",
+      "agent_value": "generalized gradient approximation (GGA) potential given by Perdew and Wang",
+      "verdict": "correct",
       "note": ""
     },
     {
       "field": "hubbard_u",
       "gold_source": "not_applicable",
-      "agent_source": "not_applicable",
+      "agent_source": "missing",
+      "gold_value": null,
+      "agent_value": null,
+      "verdict": "tag_differs",
+      "note": "gold not_applicable, agent missing"
+    },
+    {
+      "field": "kpoints",
+      "gold_source": "missing",
+      "agent_source": "missing",
       "gold_value": null,
       "agent_value": null,
       "verdict": "correct",
       "note": ""
-    },
-    {
-      "field": "kpoints",
-      "gold_source": "stated",
-      "agent_source": "missing",
-      "gold_value": "56 special k points in the irreducible Brillouin zone",
-      "agent_value": null,
-      "verdict": "missed",
-      "note": "the paper states this; the agent did not report it"
     },
     {
       "field": "lattice_a",
@@ -116,15 +98,6 @@
       "agent_source": "stated",
       "gold_value": 3.92,
       "agent_value": 3.92,
-      "verdict": "correct",
-      "note": ""
-    },
-    {
-      "field": "n_volume_points",
-      "gold_source": "missing",
-      "agent_source": "missing",
-      "gold_value": null,
-      "agent_value": null,
       "verdict": "correct",
       "note": ""
     },
@@ -143,15 +116,6 @@
       "agent_source": "stated",
       "gold_value": 221,
       "agent_value": 221,
-      "verdict": "correct",
-      "note": ""
-    },
-    {
-      "field": "volume_range_pct",
-      "gold_source": "missing",
-      "agent_source": "missing",
-      "gold_value": null,
-      "agent_value": null,
       "verdict": "correct",
       "note": ""
     }
