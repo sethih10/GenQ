@@ -1,0 +1,54 @@
+# litbench compute-plane image. PLAN.md S5.7.
+#
+# Layers env/litbench-rocm.txt into the LUMI AI Factory ROCm/PyTorch base
+# image's own venv (/opt/venv), so MACE and matcalc run against the base
+# image's torch 2.10.0+rocm7.0 rather than against a PyPI CUDA wheel.
+#
+# Built by bootstrap/lumi.sh (`make site-lumi`) with:
+#     module load CrayEnv PRoot
+#     singularity build --fix-perms <out>.sif litbench-rocm.def
+# LUMI login nodes have no root and no fakeroot (user namespaces are
+# disabled -- verified at M0-A), which is why PRoot is required. See
+# NOTES/lumi-environment.md.
+#
+# LITBENCH_LAIF_BASE_IMAGE is substituted into `From:` by lumi.sh, since a
+# def file cannot read the environment. The rendered def is written next to
+# the .sif so the exact recipe that produced an image is recoverable.
+
+Bootstrap: localimage
+From: {{ LITBENCH_LAIF_BASE_IMAGE }}
+
+%files
+    {{ LITBENCH_REQUIREMENTS }} /opt/litbench-rocm.txt
+
+%post
+    set -eux
+    # The base image's venv, NOT a new conda tree: this is the whole point
+    # of the layering (PLAN.md S5.7 + NOTES/lumi-environment.md).
+    /opt/venv/bin/python -m pip install --no-cache-dir --requirement /opt/litbench-rocm.txt
+    # Fail the *build* rather than a job if torch was replaced by a CUDA
+    # wheel -- PLAN.md S5.7: "a stray +cu121 pin produces an image that
+    # fails at runtime on a compute node rather than at build time."
+    /opt/venv/bin/python - <<'PY'
+import sys, torch
+print("torch", torch.__version__, "hip", torch.version.hip, file=sys.stderr)
+if torch.version.hip is None or torch.version.cuda is not None:
+    raise SystemExit(
+        f"REFUSING: torch {torch.__version__} is not a ROCm build "
+        "(PLAN.md S5.7 -- never a CUDA-tagged wheel on this image)"
+    )
+PY
+    # Import-check every package a job actually needs, at build time.
+    /opt/venv/bin/python -c "import mace, matcalc, torch_sim, pymatgen, ase, phonopy, pydantic, pint, yaml; print('imports ok')"
+    /opt/venv/bin/python -m pip freeze > /opt/litbench-rocm.lock.txt
+
+%environment
+    export LITBENCH_IN_CONTAINER=1
+
+%labels
+    litbench.base_image {{ LITBENCH_LAIF_BASE_IMAGE }}
+    litbench.requirements_sha256 {{ LITBENCH_REQUIREMENTS_SHA256 }}
+    litbench.image_identifier {{ LITBENCH_IMAGE_IDENTIFIER }}
+
+%test
+    /opt/venv/bin/python -c "import torch, mace, matcalc; assert torch.version.hip"

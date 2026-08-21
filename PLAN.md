@@ -124,14 +124,14 @@ The target cluster is **CSC LUMI**, which is AMD/ROCm. That is now a decision,
 not an open question, and it makes packaging a first-class part of the build
 rather than a deployment afterthought.
 
-- **`cotainr`** — builds a Singularity/Apptainer image from a conda environment
-  file, unprivileged, on a LUMI login node. This is our primary packaging tool:
-  ```bash
-  module load CrayEnv cotainr
-  cotainr build litbench-rocm.sif --system=lumi-g --conda-env=env/litbench-rocm.yml
-  ```
-  Note cotainr does no hardware-aware substitution — it installs exactly what
-  the env file lists, so the env file must already name ROCm builds.
+- **`cotainr`** — builds a Singularity/Apptainer image from a conda
+  environment file, unprivileged, on a LUMI login node. This was the intended
+  primary packaging tool. **M0-A rejected it**, for a reason specific to
+  building *on top of* a LAIF image: those images keep PyTorch in their own
+  venv at `/opt/venv`, and a cotainr conda layer sits beside it, so
+  `pip install mace-torch` into the conda env resolves torch from PyPI — a
+  CUDA wheel. See §5.7 and `NOTES/lumi-environment.md`. cotainr remains the
+  right tool for building an image from scratch rather than layering onto one.
 - **`lumi-container-wrapper`** (Tykky) — `conda-containerize new --prefix <dir>
   env.yml` produces a container plus PATH wrappers, so `python` behaves as if
   the env were activated normally. Our fallback if an explicit `singularity
@@ -243,13 +243,17 @@ litbench/
     cli.py                  # extract / review / submit / collect / score
   env/
     litbench-cpu.yml        # control plane: no torch
-    litbench-rocm.yml       # compute plane: ROCm torch + MACE + torch-sim
+    litbench-rocm.txt       # compute plane: pip requirements layered into the LAIF
+                            #   base image's own venv. MACE + torch-sim + matcalc;
+                            #   never torch itself (§5.7)
+    litbench-rocm.lock.txt  # the resolved transitive closure, written by the build
   site/
     lumi.yaml               # THE site. account, small-g/standard-g, /project paths,
                             #   container path, GCD accounting, walltime defaults
     <other>.yaml            # nothing site-specific in src/, even with one site
   bootstrap/
-    lumi.sh                 # cotainr build -> .sif on /project, one command
+    lumi.sh                 # singularity build + PRoot -> .sif on /project, one command
+    litbench-rocm.def       # the recipe lumi.sh renders and builds
     check_site.py           # §5.8 CPU-vs-GCD gate; pass/fail per potential
   Makefile                  # site-lumi / fetch-weights / check-site
   gold/                     # hand-annotated ground truth, version controlled
@@ -281,6 +285,26 @@ we are trying to measure:
 
 Anything the paper did not state becomes an input to the sensitivity sweep
 (§4.4), not a silently chosen default.
+
+**Recorded instance (2026-08-21).** "±6%" is ambiguous between a *volume*
+window and a *linear-strain* one, and the two differ: ±6.00% against
++6.00%/−5.77%. `matcalc.EOSCalc` implements the second and papers usually mean
+the first, so litbench drove the wrong window for the whole of M0.5's first
+run. It is now `eos_scan_symmetry`, a locked param and a sweep axis, with the
+scan driven in `compile/runner.py` rather than by `EOSCalc`.
+
+Two things this taught that generalise beyond EOS:
+
+- **Bounding a protocol error through a proxy can understate it by an order of
+  magnitude.** The mismatch was first bounded indirectly, via the measured
+  sensitivity to `volume_range_pct`, at "far below 0.01%". Measured directly it
+  is 0.015% on B₀ — and **0.28% on B₁**, because B₁ is a *shape* parameter of
+  the E(V) curve and an asymmetric window is a shape perturbation, which is
+  exactly what a width proxy cannot see.
+- **Admitting a choice widens the bound, and that is the system working.**
+  Making `eos_scan_symmetry` an axis moved B₁'s protocol bound from ±0.17% to
+  ±0.31%. Nothing about the physics changed; litbench stopped pretending it had
+  not made a choice.
 
 ### 4.2 Reference states — the formation-energy trap
 
@@ -478,6 +502,19 @@ Correct mapping:
 - **One array task = one GPU = a *batch* of sweep points**, evaluated together
   through torch-sim. Batching many structures on one GPU is torch-sim's entire
   value proposition; use it here rather than at the outer loop.
+
+  *Measured at M0-C: batching pays for itself on compute alone, before the
+  scheduler argument above is counted.* One MACE equation-of-state point on an
+  8-atom Si cell, one MI250X GCD, float64, cuEquivariance off: the **first**
+  point of a batch costs **18.4 s**, and every point after it **0.4 s**.
+  Loading the model is essentially the whole of that difference — about 97% of
+  the first point. One task per sweep point pays that load once per point;
+  batched, it is paid once per task, so a 9-point sweep is **21.4 s** instead
+  of ~128 s of compute, before counting nine separate queue waits. The
+  corollary is that at this system size our cost is dominated by model loading
+  rather than by physics, which is exactly why the binning bullet below says
+  measure first: the crossover moves once a phonon supercell is in play.
+  `NOTES/gcd-timing.md`.
 - Group by resource profile, not by paper. Small static relaxations batch very
   well; a large phonon supercell may need its own task. `jobgen.py` bins tasks
   by estimated cost.
@@ -632,19 +669,45 @@ Two environment files, version-controlled, one per plane:
   This runs on a LUMI login node (and on a laptop or Triton for development);
   it must stay light enough to install without ceremony, because it is what
   someone reaches for when they just want to look at a spec.
-- `env/litbench-rocm.yml` — compute plane. The above plus ROCm PyTorch, MACE,
-  torch-sim. **Never contains a CUDA-tagged wheel** — `cotainr` installs
-  exactly what is listed, so a stray `+cu121` pin produces an image that fails
-  at runtime on a compute node rather than at build time.
+- `env/litbench-rocm.txt` — compute plane. A pip requirements file: MACE,
+  torch-sim, matcalc, phonopy, pymatgen, ASE and litbench's own runtime deps,
+  layered into the ROCm base image's venv. **Never contains a CUDA-tagged
+  wheel, and never `torch` at all** — torch belongs to the base image, and a
+  stray `+cu121` pin (or a bare `torch` that pip is free to resolve from PyPI)
+  produces an image that fails at runtime on a compute node rather than at
+  build time. The build asserts `torch.version.hip is not None and
+  torch.version.cuda is None` before the `.sif` is written, so that failure
+  cannot reach a compute node silently.
 
 There is deliberately **no CUDA env file**. Single-site means the ROCm image is
 the only compute environment that exists, which is the simplification we bought
 by giving up the Triton leg.
 
+**M0-A superseded the packaging tool, not the argument.** This section was
+written around `cotainr` building a conda environment from
+`env/litbench-rocm.yml`; that file no longer exists, and cotainr was rejected.
+The reason is worth stating because it is the same failure this section already
+warns about, arriving by a route the section did not anticipate: the LUMI AI
+Factory `lumi-multitorch-torch-*` base image does not put PyTorch in a system
+Python, it ships a virtualenv at **`/opt/venv`** with `torch 2.10.0+rocm7.0`
+inside it. A cotainr conda layer lands *beside* that venv rather than in it, so
+the conda Python cannot see the base image's torch — and `pip install
+mace-torch` then resolves `torch` from PyPI, which is a **CUDA** wheel, arriving
+as a transitive dependency of the one potential the whole project is staked on.
+Nothing in the env file would have named CUDA. Tykky fails the same way for the
+same reason.
+
+The build therefore layers `env/litbench-rocm.txt` into `/opt/venv` itself, with
+`singularity build` plus PRoot (`bootstrap/litbench-rocm.def`, driven by
+`bootstrap/lumi.sh`). Everything else in this section is unchanged — one `.sif`
+on `/project`, the env-file hash as the identifier, nothing pip-installed into a
+running container — because none of it was ever an argument about cotainr. Only
+the tool that produces the `.sif` moved. `NOTES/lumi-environment.md`.
+
 Bootstrap surface — the entire installation story is three `make` targets:
 
 ```
-make site-lumi      # cotainr build -> /project/<proj>/litbench/litbench-rocm.sif
+make site-lumi      # singularity build + PRoot -> /project/<proj>/litbench/litbench-rocm.sif
 make fetch-weights  # login node only; populates the shared HF cache + checksums
 make check-site     # runs the §5.8 matrix, prints pass/fail per potential
 ```
@@ -652,20 +715,36 @@ make check-site     # runs the §5.8 matrix, prints pass/fail per potential
 LUMI bootstrap, concretely:
 
 ```bash
-module load CrayEnv cotainr
-cotainr build $PROJECT/litbench/litbench-rocm.sif \
-    --system=lumi-g \
-    --conda-env=env/litbench-rocm.yml
+# PRoot, not --fakeroot: LUMI login nodes have user namespaces disabled, so
+# `singularity exec --fakeroot` fails with "maximum number of user namespaces
+# exceeded". Anticipated in §2's packaging notes; confirmed at M0-A.
+module load CrayEnv PRoot
+singularity build $PROJECT/litbench/litbench-rocm.sif \
+    bootstrap/litbench-rocm.def       # rendered from env/litbench-rocm.txt
 ```
+
+`bootstrap/lumi.sh` wraps this: it computes the identifier, points
+`SINGULARITY_TMPDIR` at scratch (PRoot unpacks the ~13 GB base image into a
+sandbox of many small files, which on `/project` would blow the 100k quota
+mid-build), builds to `<image>.sif.new` and moves it into place so a failed
+rebuild cannot destroy the image that already-queued jobs are about to `exec`.
+Budget ~90 minutes; that is the real cost of adding a package, and it is why
+the rule below is a rule rather than a preference.
 
 Rules that make this hold up:
 
 - **One `.sif` on `/project`, never a conda tree on Lustre.** One file against
-  the 100k limit instead of two hundred thousand.
-- Build **on top of** a LUMI AI Factory ROCm/PyTorch layer rather than
-  resolving PyTorch through conda. Record the exact timestamped container tag
-  (e.g. `lumi-multitorch-full-<tag>`) — since the January 2026 update these
-  ship a JSON software bill of materials, which is provenance we get for free.
+  the 100k limit instead of two hundred thousand. Measured after M0-A: **4
+  files** used of 100k, 12.09 GiB of 50 GiB. The argument was never theoretical,
+  and the margin is what lets §5.6's file-count check be a cheap tripwire rather
+  than a recurring worry.
+- Build **into** a LUMI AI Factory ROCm/PyTorch layer rather than resolving
+  PyTorch through conda. M0-A sharpened this from "on top of": beside is not
+  enough, it has to be the *same* Python, or pip resolves its own torch. Record
+  the exact timestamped container tag (e.g. `lumi-multitorch-torch-<tag>`) and
+  pin it — `latest` is a symlink and is not reproducible. Since the January
+  2026 update these ship a JSON software bill of materials, which is provenance
+  we get for free.
 - The image is identified by the **hash of its env file plus the base tag**,
   and that identifier goes into every provenance record (§5.5). A number
   produced by an image whose identifier is not in the registry is not
@@ -683,13 +762,19 @@ Rules that make this hold up:
   jobs. Checksum every weight file at fetch time and store it in the registry —
   §5.5 requires the checksum, and fetch time is the only moment we can get it
   honestly.
-- **Fallback**, if driving `singularity exec` in every job script proves
-  unpleasant: `conda-containerize new --prefix $PROJECT/litbench/env
-  env/litbench-rocm.yml` from `lumi-container-wrapper`, which gives PATH
-  wrappers so `python` just works. Same containerised result, friendlier
-  ergonomics, slightly less explicit. **Pick one in M0 and record it in
-  `NOTES/lumi-environment.md`** — the failure mode is drifting between them and
-  not knowing which produced a given number.
+- **The fallback, and why it went away.** If driving `singularity exec` in
+  every job script had proved unpleasant, the plan was `conda-containerize new
+  --prefix $PROJECT/litbench/env <env file>` from `lumi-container-wrapper`
+  (Tykky): same containerised result, PATH wrappers so `python` just works,
+  friendlier ergonomics, slightly less explicit. It is rejected for the reason
+  above — it puts a second Python beside `/opt/venv` exactly as cotainr does,
+  and loses the base image's ROCm torch the same way — and it is not missed,
+  because the explicit `singularity exec` turned out to be four unremarkable
+  lines of the job script (see §10 step 6). What survives is the instruction
+  that came with it: **pick one and record it in
+  `NOTES/lumi-environment.md`** — the failure mode is drifting between build
+  methods and not knowing which produced a given number. That note records the
+  choice, including that both of the original candidates lost.
 - Also record `NOTES/venv-vs-container.md`: container on the compute plane
   (reproducibility, and the 100k-file limit leaves no alternative), plain
   `uv`/venv acceptable for the CPU control-plane env where none of that
@@ -707,10 +792,10 @@ What we expect going in — **confirm every row, do not trust this table**:
 | Package | Outlook on ROCm | Note |
 |---|---|---|
 | PyTorch | fine | use LUMI's ROCm build; never a pip CUDA wheel |
-| **MACE** — *required* | expected to work | pure PyTorch + e3nn. **cuEquivariance is CUDA-only**, so `enable_cueq=False` and we forfeit that speedup |
+| **MACE** — *required* | ~~expected to work~~ **confirmed, §5.8.1** | pure PyTorch + e3nn. **cuEquivariance is CUDA-only**, so `enable_cueq=False` and we forfeit that speedup |
 | **torch-sim** — *required* | expected to work | pure PyTorch; this is the batching §5.2 depends on |
-| fairchem v2 | expected to work | v2 dropped PyG / torch-scatter / torch-sparse, so no compiled graph extensions to port. The most likely second potential |
-| matgl ≥2 | verify | PyG-only now (DGL removed). PyG core is pure torch; if the compiled extras get pulled in, use `pyg-rocm-build` wheels |
+| fairchem v2 | ~~expected to work~~ **refuted at M0-A** | Expected: v2 dropped PyG / torch-scatter / torch-sparse, so nothing compiled to port — "the most likely second potential". Measured, it is the *worst* candidate here. It conflicts with `mace-torch` at the resolver level (`ResolutionImpossible`, every version 1.0.0–2.22.0) so it cannot share this image; installed alone it pins `torch==2.13.0` from PyPI and pulls the whole `nvidia-cu13` stack — the §5.7 failure exactly. Needs its own image built against the ROCm index |
+| matgl ≥2 | ~~verify~~ **installs clean, M0-A** | PyG-only now (DGL removed). matgl 4.0.3 resolves alongside `mace-torch` and pulls `torch-geometric` 2.8 — the pure-Python PyG core, **no compiled `torch-scatter`/`torch-sparse`** — so the `pyg-rocm-build` wheels §2 flagged are not needed. In the image; not yet gated |
 | SevenNet / ORB / MatterSim | probably | pure torch; verify individually |
 | phonopy, pymatgen, ASE, matcalc | fine | CPU-only |
 | DGL | avoid | do not accept a dependency that reintroduces it |
@@ -761,7 +846,8 @@ Require agreement to **1e-4 eV/atom and 1e-3 eV/Å**. This is `make check-site`.
 **Losing cuEquivariance is a throughput fact, not a correctness one.** It does
 not threaten the science, but it does invalidate any GPU-hour estimate taken
 from CUDA benchmarks. The §9 sweep-cost estimate must be redone with measured
-MI250X numbers before we commit to a corpus size — see M0 step 5.
+MI250X numbers before we commit to a corpus size — see M0 step 5. (Done at
+M0-C. The answer, and the caveats that come with it, are in §9.)
 
 **The fallback, decided in advance so it is not decided under pressure.** If
 MACE does not clear the gate, we do not force it. In descending preference:
@@ -771,8 +857,17 @@ MACE does not clear the gate, we do not force it. In descending preference:
    buys unlimited time to fix the GPU path without blocking the science, and
    it is the reason the CPU reference leg above is worth building properly
    rather than as a throwaway.
-2. **Try the next potential in the table** (fairchem v2 first, being the
-   cleanest pure-torch install), and make *it* the required one.
+2. **Try the next potential in the table — matgl first**, and make *it* the
+   required one. It is the only other potential we have actually installed on
+   the ROCm base: it resolves alongside `mace-torch` and needs no compiled
+   graph extensions. This list originally named fairchem v2 here, "being the
+   cleanest pure-torch install", on the strength of the table above; M0-A
+   reversed that, and fairchem is now the one candidate that provably *cannot*
+   share this image. The lesson generalises past this entry: deciding a
+   fallback in advance only pays if the fallback is checked as well as chosen,
+   because a fallback nobody has installed is a plan with an untested step in
+   the middle of it — which is the situation deciding in advance was meant to
+   avoid.
 3. **Debug the ROCm path properly**, with the CPU leg as the oracle — layer by
    layer until the disagreement is localised. Report upstream.
 4. **Narrow and report.** "These are the potentials that run correctly on
@@ -782,6 +877,38 @@ MACE does not clear the gate, we do not force it. In descending preference:
 What is *not* on the list, now that this is a single-site project: quietly
 moving GPU production to Triton. If that becomes the answer, it is a change to
 §5.6 with a written justification, not an improvisation under deadline.
+
+### 5.8.1 Recorded result — MACE cleared the gate (M0-B)
+
+The fallback list was not needed. On 2026-08-20, from `litbench-rocm.sif` on
+LUMI `dev-g`, MACE `mace-mp-0` agreed between the LUMI CPU leg and one MI250X
+GCD — float64 on both, `enable_cueq=False`, weights checksum verified before
+the calculator was built — on three structures, to **ΔE ≤ 8.9e-16 eV/atom**
+against a tolerance of 1e-4 and **ΔF ≤ 2.1e-15 eV/Å** against 1e-3. Eleven
+orders of magnitude inside tolerance, on the first attempt, and reproduced by
+`make check-site` after the image was rebuilt. The criteria above stand exactly
+as written; this subsection records that they were met, and three things about
+the result that the criteria do not say.
+
+- **The three structures are deliberately rattled** (seeded, 0.05 Å) before
+  evaluation. A perfect cubic crystal has zero forces on every atom by symmetry,
+  so the force half of the gate would have compared zero against zero and passed
+  vacuously — a gate that cannot fail is not a gate. Rattling produces forces of
+  0.19–0.90 eV/Å, which is what makes the 1e-3 eV/Å tolerance an actual test.
+- **Agreement to 1e-15 says the ROCm kernels are right. It does not say MACE
+  is.** The caveat above is unchanged and now load-bearing: what this gate
+  cannot catch is a bug shared by both legs, and the §4.5 positive controls that
+  would catch it still carry `reference_value=None`, deliberately, until a
+  citable entry exists. Until they are filled in, no model-error claim is
+  supportable and the gate passing must not be read as one.
+- **The single point of failure was real; it simply did not fire.** MACE being
+  the most likely of the set to work was the reason for accepting it, and the
+  reasoning held — but the fallback list stays where it is, corrected, because
+  the next required potential may not be so obliging.
+
+Per-structure numbers, the conditions in full, and the opportunistic-potential
+findings that make the note a secondary contribution are in
+`NOTES/rocm-compat.md`.
 
 ## 6. Autonomy levels and human-in-the-loop
 
@@ -828,6 +955,19 @@ calibrated against the M1 gold set, not guessed.
 Approved and rejected specs are both persisted. Rejections are training signal
 for prompt iteration and the honest denominator when reporting extraction
 accuracy — silently dropping them inflates the numbers.
+
+**The approval is written down (2026-08-21).** `litbench review --approve`
+stamps `provenance.reviewed_by` / `reviewed_at` / `code_git_sha` into the spec
+itself, writing through the loaded YAML so the file's comments and citations
+survive — those comments are where the evidence for each field lives, and a
+model round-trip would delete them. Two refusals guard it: a spec with missing
+required fields cannot be approved (§10), and neither can one with an
+outstanding **ERROR**-severity physics validator issue. A human may well be
+right to overrule a validator, but the way to do that is to fix the spec or
+fix the validator — approving over a deterministic check is the "looks about
+right" state §0 rules out. `litbench compile` says so when a spec carries no
+approval; it does not refuse, because compiling costs nothing and L0 legitimately
+compiles before approving.
 
 ## 7. Milestones
 
@@ -906,6 +1046,14 @@ the current one passes. Report results in `NOTES/` before moving on.
 - A measured MI250X GCD-hour figure exists for one representative calculation,
   and the §9 sweep-cost estimate has been redone from it against the real
   allocation.
+
+> **Passed on LUMI (`project_462001520`), 2026-08-20/21.** The criteria above
+> are left exactly as written — this line records that they were met, not what
+> they should have been. The gate result is in §5.8.1; the evidence behind the
+> other bullets is in `NOTES/lumi-environment.md` (the environment, and why
+> M0-A's answer to "cotainr vs. Tykky" was *neither* — §5.7),
+> `NOTES/rocm-compat.md`, `NOTES/gcd-timing.md` (the redone §9 estimate) and
+> `NOTES/compute-plane-network.md`.
 
 ### M0.5 — Vertical slice: one paper, one observable, L0
 
@@ -1015,6 +1163,33 @@ actually matters — **wrong-answer rate**, i.e. confidently returning the wrong
 structure. Target: wrong-answer rate under 5%, even at the cost of a high
 refusal rate. A refusal is honest; a wrong structure silently poisons a
 benchmark.
+
+#### M3.1 — Recorded result: the OPTIMADE leg is built and live
+
+Steps 1–3 are done and running against Materials Project and Alexandria
+(`resolve/optimade.py`, `NOTES/optimade-resolver.md`, 2026-08-21). Step 4 —
+evaluating it against the gold set's recorded resolution paths, which is where
+the three acceptance numbers come from — is blocked on M1 and stays open. So
+the mechanism exists and is exercised; the *measurement* of it does not.
+
+Three findings worth carrying forward, because each is a way the obvious
+implementation would have produced confident wrong answers:
+
+- **`StructureMatcher` defaults to `scale=True`.** It normalises volume before
+  comparing, so diamond Si at 5.43 Å and at 6.00 Å are "the same structure".
+  The lattice constant is the quantity being benchmarked, so that default had
+  to be turned off.
+- **Matching as one structure is not agreeing on the number.** The default
+  tolerances group cells 0.7% apart in lattice constant, and 0.7% in V₀ is the
+  size of the deviation being measured. Within-group spread is now checked
+  separately.
+- **Providers disagree about what is filterable.** Alexandria rejects
+  `chemical_formula_reduced` in a filter with HTTP 400; only OPTIMADE's
+  mandatory subset works everywhere. A hardcoded filter would have made a live
+  provider look like an empty one — and a provider that silently contributes
+  nothing removes candidates, which is how an ambiguous query turns into a
+  confident answer. Failures and truncation are reported and travel into
+  provenance.
 
 ### M4 — Extractor
 
@@ -1128,14 +1303,6 @@ Run on 300–500 papers. The deliverable is two things:
 - Licensing and PDF access: which corpus can we legally batch-process? Check
   what LeMat-Synth-Papers on HuggingFace already covers before scraping
   anything.
-- How expensive is the §4.4 sweep in practice? If a typical spec has 4 uncertain
-  protocol fields at 3 values each, that's 81 evaluations per paper per
-  potential — ~32k for a 400-paper corpus. With torch-sim batching, the right
-  unit to estimate is **GPU-hours, not job count**. Use the M0-C timing to
-  decide between an exhaustive grid, one-factor-at-a-time, or a screening
-  design, and check the answer against the actual allocation before committing.
-  **Estimate in MI250X GCD-hours with cuEquivariance off** — a CUDA number will
-  be optimistic by an unknown factor.
 
 **Resolved since the first draft** (kept here so the reasoning is not lost):
 
@@ -1156,8 +1323,6 @@ Run on 300–500 papers. The deliverable is two things:
 
 **New, opened by the LUMI decision:**
 
-- What is the actual GCD-hour cost of losing cuEquivariance for MACE? This is
-  the single biggest unknown in the M6 budget. Measure in M0-C.
 - Does `matcalc`'s phonon path (via phonopy) have any implicit CUDA assumption,
   or is it clean CPU + a torch calculator? Phonon supercells are our most
   expensive workflow, so a surprise here is expensive.
@@ -1169,13 +1334,62 @@ Run on 300–500 papers. The deliverable is two things:
   genuinely be competitive once queue time is counted — worth measuring in M0-C
   rather than assuming GPU is faster end to end. Note the §5.8 gate makes the
   CPU path exist anyway, so promoting it is cheap.
-- Allocation shape: how many GCD-hours do we have, over what period, and does
-  the M6 corpus size fit inside it? Answer this in M0-C against the measured
-  MI250X timing — it gates M6 scope and needs a real number.
 - Does `dev-g`'s 30-minute limit and 16 node-hour cap actually suffice for
   compatibility debugging, now that it is our only fast lane? If not, §5.6's
   single-site decision needs revisiting and `NOTES/single-site.md` records the
-  trigger.
+  trigger. (M0 gave no evidence either way: there was no ROCm debugging to do,
+  and `dev-g` turnaround was minutes. Untested, not answered.)
+
+**Resolved at M0** — same discipline as above, the reasoning kept rather than
+deleted:
+
+- ~~What is the actual GCD-hour cost of losing cuEquivariance for MACE?~~
+  **Measured, and it does not bind.** One MACE EOS point, 8-atom Si cell, one
+  MI250X GCD, float64, `enable_cueq=False`: 18.4 s for the first point of a
+  batch, **0.4 s** for every point after it. Redone on those numbers, with the
+  one-factor-at-a-time design at 9 points per fully-unspecified EOS spec, the
+  M6 target of 400 specs × 2 potentials is **~4.8 GCD-hours against a
+  5000-hour allocation** — 0.1%. Even the exhaustive-grid variant is ~77
+  GCD-hours, 1.5%. The corpus fits by two orders of magnitude, so cuEquivariance
+  costs us throughput we can comfortably afford to lose, which is what §5.8
+  suspected and could not assert. **Do not over-read it**: the figure is for
+  2-to-8-atom cubic cells and a phonon supercell is superlinearly worse, it
+  counts GCD-time and not queue time, and it assumes every spec resolves —
+  which the whole premise of this project says many will not. All three caveats
+  move the number up; `NOTES/gcd-timing.md` carries them.
+- ~~Exhaustive grid, one-factor-at-a-time, or a screening design?~~
+  **One-factor-at-a-time, as the default.** Cost did not decide it — both fit
+  the allocation with room to spare, which is a better problem than the one this
+  question expected. What decided it is that §4.4 asks for the spread of *each*
+  uncertain field, and §4.6 needs a protocol *bound*: how far our own choices
+  could have moved the number. The widest single-factor excursion answers
+  exactly that. An exhaustive grid additionally measures *interactions* between
+  protocol knobs — a real thing to want, but not the thing being bounded, and
+  paying 16× for it by default would be spending the M6 budget on a question
+  nobody asked. `build_sweep_grid(..., design="grid")` stays available for when
+  a specific interaction is suspected; say so when reporting one.
+- ~~Allocation shape: how many GCD-hours, over what period, and does M6 fit
+  inside it?~~ **5000 GPU-hours, of which 107 were spent reaching the end of
+  M0, and M6 fits with two orders of magnitude to spare** — see above. The
+  consequence is that the constraint which actually binds at corpus scale is
+  queue time and fair-share, not the allocation. That is a further argument for
+  §5.2's batching, which cuts job count rather than compute, and it means M6
+  scope should be argued from extraction effort rather than from GCD-hours.
+- ~~Is §5.1's offline rule enforced by the site, or only by us?~~ **Only by
+  us — measured.** The M0-C self-test opened a raw TCP connection to
+  `1.1.1.1:443` from compute node `nid005036`, with the proxies unset, and it
+  **succeeded**; an IP rather than a hostname on purpose, so that a DNS failure
+  and a routing failure would be distinguishable. Neither occurred. So §5.1's
+  claim is confirmed rather than merely asserted, and its "unlocked door in a
+  clean room" is literal: nothing about the site — not the network, not the
+  scheduler, not the container — stops a job from downloading a checkpoint
+  mid-run. The only things holding the door are the job script's environment
+  discipline, `Task.require_runnable()`'s refusal to start on a non-local
+  weights path, and `HF_HUB_OFFLINE=1` turning a cache miss into a loud failure.
+  The reachability observation goes into every provenance record rather than
+  being hidden, so any published number carries the fact that it was produced on
+  a node that *could* have reached the network and did not.
+  `NOTES/compute-plane-network.md`.
 
 ---
 
@@ -1295,19 +1509,36 @@ Emits, per potential:
 ### Step 5 — sweep grid
 
 Any `chosen_by: litbench_default` field becomes a sweep axis. If the SI turns
-out to specify the fit form and volume range, the grid collapses to a single
-point and that is a *good outcome* — the paper was well specified.
+out to specify the fit form and volume range, those axes drop out and the grid
+shrinks toward the single baseline point — and the limit case, a paper that
+states everything litbench would otherwise have chosen, is a *good outcome*:
+the paper was well specified.
 
 ```
-n_volume_points : [5, 7, 11]        if <VERIFY> resolves to "not stated"
-volume_range    : [4%, 6%, 8%]      if not stated
-eos_fit_form    : [birch_murnaghan, vinet]   if not stated
-                → up to 18 evaluations x 2 potentials
+n_volume_points    : [5, 7, 11]                 if <VERIFY> resolves to "not stated"
+volume_range       : [4%, 6%, 8%]               if not stated
+eos_fit_form       : [birch_murnaghan, vinet]   if not stated
+fmax               : [0.005, 0.01]              litbench's own; never stated
+relax_structure    : [True, False]                        "
+allow_shape_change : [False, True]                        "
+                   → one-factor-at-a-time from the locked baseline
+                   → 9 evaluations x 2 potentials
 ```
 
-Each evaluation is a 2-atom static energy. The entire grid batches onto one GPU
-in seconds via torch-sim. Submitting it as a real array job is deliberately
-absurd for this system size — do it anyway, per M0.5.
+Six axes rather than the three a reader of §4.1 would expect. `fmax`,
+`relax_structure` and `allow_shape_change` are knobs litbench chooses and a
+paper essentially never states, and §4.6's protocol bound is only ever as wide
+as the set of knobs we admit to having chosen — a default that lives inside the
+runner and never reaches `sweep_axes()` is a silent default with extra steps.
+One factor at a time, not the exhaustive 3×3×2×2×2×2 = 144-point grid, for the
+reason recorded in §9: the bound wanted is the widest single-factor excursion,
+not the interaction structure.
+
+Each evaluation is a 2-atom static energy. The whole set batches onto one GPU in
+seconds via torch-sim — measured at M0-C, a 9-point batched sweep on an 8-atom
+Si cell took 21.4 s wall, of which 18.4 s was loading the model (§5.2).
+Submitting it as a real array job is deliberately absurd for this system size —
+do it anyway, per M0.5.
 
 ### Step 6 — submit
 
@@ -1400,7 +1631,7 @@ litbench score runs/bosoni2024-si-diamond/ --out report/
   "deviation_pct": "<computed>",
   "attribution": {
     "extraction": {"bound_pct": "<from gold set>", "basis": "all fields stated + human-reviewed"},
-    "protocol":   {"bound_pct": "<from sweep spread>", "n_sweep_points": 18},
+    "protocol":   {"bound_pct": "<from sweep spread>", "n_sweep_points": 9},
     "model":      {"residual_pct": "<remainder>",
                    "caveat": "all-electron reference vs PAW-trained potential"}
   },

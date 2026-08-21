@@ -1,0 +1,102 @@
+spec_id: ekuma2012-srtio3
+paper:
+  arxiv: '1203.4892'
+  license: arXiv non-exclusive (open access)
+  target: cubic SrTiO3, equilibrium lattice constant and bulk modulus
+system:
+  formula: SrTiO3
+  prototype: null
+  spacegroup:
+    value: 221
+    source: inferred_from_convention
+    evidence: NEVER STATED. The paper says only "cubic SrTiO3 perovskite" (abstract).
+      Pm-3m (221) is the conventional cubic perovskite aristotype; no space group,
+      Wyckoff positions or CIF appear anywhere in the paper.
+  structure_source:
+    kind: composition_spacegroup_lattice
+    resolver: optimade
+    n_atoms: 5
+  lattice:
+    a:
+      value: 3.91
+      unit: angstrom
+      source: stated
+      evidence: 'Abstract: "at the experimental lattice constant of 3.91 A"; cited
+        to ICSD 2011 and Wyckoff 1963.'
+    b:
+      value: 3.91
+      unit: angstrom
+      source: inferred_from_convention
+      evidence: 'cubic: b = a'
+    c:
+      value: 3.91
+      unit: angstrom
+      source: inferred_from_convention
+      evidence: 'cubic: c = a'
+    alpha:
+      value: 90.0
+      unit: degree
+      source: inferred_from_convention
+      evidence: cubic
+    beta:
+      value: 90.0
+      unit: degree
+      source: inferred_from_convention
+      evidence: cubic
+    gamma:
+      value: 90.0
+      unit: degree
+      source: inferred_from_convention
+      evidence: cubic
+method:
+  code:
+    source: missing
+    evidence: No program is named anywhere in the paper. The formalism is described
+      (LCAO with even-tempered Gaussian orbitals, solved by the Bagayoko-Zhao-Williams
+      method) but the code is not.
+  functional:
+    value: PW91 (Perdew and Wang 1992)
+    source: stated
+    evidence: 'Section II: "We employ the generalized gradient approximation (GGA)
+      potential given by Perdew and Wang 1992." NOTE: the abstract says only "a generalized
+      gradient approximation (GGA) potential" -- an extractor reading the abstract
+      alone cannot tell PW91 from PBE.'
+  all_electron:
+    source: missing
+    evidence: The Gaussian basis is described; frozen-core treatment is not.
+  cutoff:
+    source: not_applicable
+    evidence: LCAO with even-tempered Gaussian functions (exponents 0.12 to 1e5).
+      There is no plane-wave cutoff to state.
+  smearing:
+    source: missing
+    evidence: not stated
+  hubbard_u:
+    source: not_applicable
+    evidence: no +U used
+protocol:
+  workflow: equation_of_state
+  params:
+    eos_fit_form:
+      value: murnaghan
+      source: stated
+      evidence: '"In calculating the lattice constant, we utilize a least square fit
+        of our data to the Murnaghan''s equation of state" -- Murnaghan 1944, NOT
+        Birch-Murnaghan.'
+observables:
+- name: lattice_a
+  value: 3.92
+  unit: angstrom
+  source: stated
+  evidence: 'Abstract: "Our predicted, equilibrium lattice constant is 3.92 A". Reported
+    to 3 significant figures; no uncertainty given.'
+- name: B0
+  value: 183.0
+  unit: GPa
+  source: stated
+  evidence: 'Abstract: "and bulk modulus of 183 GPa". Reported to 3 significant figures;
+    no uncertainty given.'
+provenance:
+  reviewed_by: harshise
+  reviewed_at: '2026-08-21T04:55:57Z'
+  code_git_sha: 591ee152916e1f7ce1344393e569c282ff2e28b7

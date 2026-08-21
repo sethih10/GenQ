@@ -1,0 +1,35 @@
+{
+  "mace-mp-0": {
+    "gate_ran": true,
+    "passed": true,
+    "energy_tol_ev_per_atom": 0.0001,
+    "force_tol_ev_per_angstrom": 0.001,
+    "structures": [
+      {
+        "structure_label": "Si-diamond",
+        "energy_diff_ev_per_atom": 0.0,
+        "max_force_diff_ev_per_angstrom": 2.095545958979983e-15,
+        "passed": true
+      },
+      {
+        "structure_label": "Cu-fcc",
+        "energy_diff_ev_per_atom": 8.881784197001252e-16,
+        "max_force_diff_ev_per_angstrom": 5.273559366969494e-16,
+        "passed": true
+      },
+      {
+        "structure_label": "NaCl-rocksalt",
+        "energy_diff_ev_per_atom": 0.0,
+        "max_force_diff_ev_per_angstrom": 1.2212453270876722e-15,
+        "passed": true
+      }
+    ]
+  },
+  "tensornet-matpes-pbe": {
+    "gate_ran": false,
+    "passed": null,
+    "error": "Invalid device identifier: cuda:0",
+    "rocm_status": "untested",
+    "structures": []
+  }
+}

@@ -1,0 +1,159 @@
+{
+  "summary": {
+    "n_fields": 16,
+    "correct": 13,
+    "missed": 2,
+    "fabricated": 0,
+    "wrong_value": 1,
+    "tag_differs": 0,
+    "precision_on_stated": 0.8333333333333334,
+    "recall_on_stated": 0.625,
+    "fabrication_rate": 0.0
+  },
+  "fields": [
+    {
+      "field": "B0",
+      "gold_source": "stated",
+      "agent_source": "stated",
+      "gold_value": 183.0,
+      "agent_value": 183,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "B1",
+      "gold_source": "missing",
+      "agent_source": "missing",
+      "gold_value": null,
+      "agent_value": null,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "V0",
+      "gold_source": "missing",
+      "agent_source": "missing",
+      "gold_value": null,
+      "agent_value": null,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "all_electron",
+      "gold_source": "missing",
+      "agent_source": "missing",
+      "gold_value": null,
+      "agent_value": null,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "code",
+      "gold_source": "stated",
+      "agent_source": "stated",
+      "gold_value": "electronic structure package from the Ames Laboratory",
+      "agent_value": "Ames Laboratory package",
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "cutoff",
+      "gold_source": "not_applicable",
+      "agent_source": "not_applicable",
+      "gold_value": null,
+      "agent_value": null,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "eos_fit_form",
+      "gold_source": "stated",
+      "agent_source": "missing",
+      "gold_value": "murnaghan",
+      "agent_value": null,
+      "verdict": "missed",
+      "note": "the paper states this; the agent did not report it"
+    },
+    {
+      "field": "formula",
+      "gold_source": "stated",
+      "agent_source": "stated",
+      "gold_value": "SrTiO3",
+      "agent_value": "SrTiO3",
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "functional",
+      "gold_source": "stated",
+      "agent_source": "stated",
+      "gold_value": "PW91 (Perdew and Wang 1992)",
+      "agent_value": "generalized gradient approximation (GGA)",
+      "verdict": "wrong_value",
+      "note": ""
+    },
+    {
+      "field": "hubbard_u",
+      "gold_source": "not_applicable",
+      "agent_source": "not_applicable",
+      "gold_value": null,
+      "agent_value": null,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "kpoints",
+      "gold_source": "stated",
+      "agent_source": "missing",
+      "gold_value": "56 special k points in the irreducible Brillouin zone",
+      "agent_value": null,
+      "verdict": "missed",
+      "note": "the paper states this; the agent did not report it"
+    },
+    {
+      "field": "lattice_a",
+      "gold_source": "stated",
+      "agent_source": "stated",
+      "gold_value": 3.92,
+      "agent_value": 3.92,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "n_volume_points",
+      "gold_source": "missing",
+      "agent_source": "missing",
+      "gold_value": null,
+      "agent_value": null,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "smearing",
+      "gold_source": "missing",
+      "agent_source": "missing",
+      "gold_value": null,
+      "agent_value": null,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "spacegroup",
+      "gold_source": "stated",
+      "agent_source": "stated",
+      "gold_value": 221,
+      "agent_value": 221,
+      "verdict": "correct",
+      "note": ""
+    },
+    {
+      "field": "volume_range_pct",
+      "gold_source": "missing",
+      "agent_source": "missing",
+      "gold_value": null,
+      "agent_value": null,
+      "verdict": "correct",
+      "note": ""
+    }
+  ]
+}

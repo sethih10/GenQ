@@ -15,8 +15,13 @@ import pint
 ureg = pint.UnitRegistry()
 ureg.define("dimensionless = []")
 
-# Materials-science shorthands pint doesn't know by default.
+# Materials-science shorthands pint doesn't know by default. `atom` and `f_u`
+# are dimensionless counts, but naming them keeps "20.4 A^3/atom" and
+# "40.8 A^3/f.u." from being silently interchangeable -- which is the
+# eV/atom-vs-eV/f.u. confusion PLAN.md S8 says will otherwise "cost a week at
+# the worst possible moment".
 ureg.define("f_u = 1 = formula_unit")
+ureg.define("atom = 1 = atoms")
 
 
 class UnitError(ValueError):

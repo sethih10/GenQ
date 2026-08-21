@@ -21,6 +21,12 @@ resolve = [
     "pymatgen>=2024.5",
     "ase>=3.23",
 ]
+# M4 extraction. Control plane only -- these make network calls (an LLM API)
+# and read PDFs, both of which PLAN.md S5.1 forbids on a compute node. Kept
+# out of the default install so the run half stays dependency-light.
+extract = [
+    "pypdf>=5.0",
+]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
@@ -38,3 +44,12 @@ packages = ["src/litbench"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    # Tests that reach out to a real OPTIMADE provider. Deselected by default
+    # (`-m "not network"`) so `make test` stays a control-plane-only,
+    # offline-safe run; `make test-network` opts in. A provider being down is
+    # not a litbench regression, and a suite that goes red for it stops being
+    # believed.
+    "network: needs live internet access (OPTIMADE providers)",
+]
+addopts = "-m 'not network'"

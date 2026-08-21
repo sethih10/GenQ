@@ -1,0 +1,110 @@
+spec_id: bosoni2024-si-diamond
+paper:
+  doi: 10.1038/s42254-023-00655-3
+  arxiv: '2305.17274'
+  license: CC-BY-4.0
+  target: unaries EOS, element:Si, prototype:diamond, AE-average reference
+system:
+  formula: Si
+  prototype: diamond
+  spacegroup:
+    value: 227
+    source: stated
+    evidence: '[data] set key ''Si-X/Diamond''; diamond prototype is Fd-3m (227)'
+  structure_source:
+    kind: prototype_generated
+    resolver: pymatgen
+    n_atoms: 8
+  lattice:
+    a:
+      value: 5.46992
+      unit: angstrom
+      source: inferred_from_convention
+      evidence: (4 x [data] min_volume 40.914947 A^3)^(1/3), conventional cubic cell
+    b:
+      value: 5.46992
+      unit: angstrom
+      source: inferred_from_convention
+      evidence: cubic prototype
+    c:
+      value: 5.46992
+      unit: angstrom
+      source: inferred_from_convention
+      evidence: cubic prototype
+    alpha:
+      value: 90.0
+      unit: degree
+      source: inferred_from_convention
+      evidence: cubic
+    beta:
+      value: 90.0
+      unit: degree
+      source: inferred_from_convention
+      evidence: cubic
+    gamma:
+      value: 90.0
+      unit: degree
+      source: inferred_from_convention
+      evidence: cubic
+method:
+  code:
+    source: missing
+    note: reference is an average over two all-electron codes (FLEUR, WIEN2k), not
+      one code
+  functional:
+    value: PBE
+    source: stated
+    evidence: '[data] dataset name ''unaries-verification-PBE-v1'''
+  all_electron:
+    value: true
+    source: stated
+    evidence: '[data] ''AE-average'' = all-electron average; [paper] abstract'
+  cutoff:
+    source: not_applicable
+    note: all-electron reference; no plane-wave cutoff exists to match
+  kpoints:
+    source: missing
+    note: averaged over two codes with independently chosen k-meshes; WIEN2k leg used
+      dk=0.06
+  smearing:
+    source: missing
+  hubbard_u:
+    source: missing
+protocol:
+  workflow: equation_of_state
+  params:
+    n_volume_points:
+      value: 7
+      source: stated
+      evidence: '[data] wien2k eos_data[''Si-X/Diamond''] has 7 volume points'
+    volume_range_pct:
+      value: 6
+      source: stated
+      evidence: '[data] volume ratios span 0.9401-1.0602 of V0, i.e. +/-6% in volume'
+    eos_fit_form:
+      value: birch_murnaghan
+      source: stated
+      evidence: '[data] fitted parameters stored under ''BM_fit_data'''
+observables:
+- name: V0
+  value: 20.457473454747568
+  unit: angstrom ** 3 / atom
+  source: stated
+  evidence: '[data] AE-average min_volume 40.914946909495136 A^3 / num_atoms_in_sim_cell
+    2'
+- name: B0
+  value: 88.51131819293239
+  unit: GPa
+  source: stated
+  evidence: '[data] AE-average bulk_modulus_ev_ang3 0.5524442002451444 x 160.21766208
+    GPa per eV/A^3'
+- name: B1
+  value: 4.31178461988603
+  unit: dimensionless
+  source: stated
+  evidence: '[data] AE-average bulk_deriv'
+confidence: 1.0
+provenance:
+  reviewed_by: harshise
+  reviewed_at: '2026-08-21T00:31:27Z'
+  code_git_sha: 591ee152916e1f7ce1344393e569c282ff2e28b7

@@ -106,11 +106,38 @@ class StructureSource(BaseModel):
     n_atoms: Optional[int] = None
 
 
+class LatticeInput(BaseModel):
+    """The cell the paper says its calculation *used*, as opposed to the cell
+    it *reports as a result*.
+
+    This distinction is the schema decision that PLAN.md S7 M2's last
+    validator ("stated spacegroup consistent with stated lattice
+    parameters") was waiting on, and it is a real one rather than
+    bookkeeping. A paper can state an input cell it took from an earlier
+    experiment, relax it, and report a different one; checking a spacegroup
+    against the *reported* cell would then flag a relaxation as an
+    inconsistency. Reported cells stay where they belong -- in
+    `observables`, as `lattice_a` and friends, scored against what we
+    compute. Nothing here is ever scored.
+
+    Every field is a `Field[float]`, so "the paper gave a and c but not the
+    angles" is representable, which for a hexagonal cell is the common case.
+    """
+
+    a: Field[float] = Field.missing()
+    b: Field[float] = Field.missing()
+    c: Field[float] = Field.missing()
+    alpha: Field[float] = Field.missing()
+    beta: Field[float] = Field.missing()
+    gamma: Field[float] = Field.missing()
+
+
 class System(BaseModel):
     formula: str
     prototype: Optional[str] = None
     spacegroup: Field[int] = Field.missing()
     structure_source: StructureSource
+    lattice: LatticeInput = LatticeInput()
 
 
 class MethodBlock(BaseModel):
@@ -128,7 +155,15 @@ class MethodBlock(BaseModel):
     def _hubbard_u_requires_plus_u_functional(self) -> "MethodBlock":
         # Deterministic physics check (PLAN.md S7 M2): U present but functional
         # recorded as plain PBE is a contradiction, not something to guess past.
-        if not self.hubbard_u.is_missing() and self.functional.value is not None:
+        #
+        # The trigger is a U *value*, not a non-missing tag. `not_applicable`
+        # means "this paper used no +U", which is an assertion the annotator is
+        # entitled to make and which carries `value=None` -- treating it as a
+        # contradiction made the honest annotation impossible to write and
+        # pushed the annotator toward `missing`, i.e. toward recording less
+        # than the paper actually said. Found writing gold/papers/
+        # ekuma2012-srtio3.md, which states plainly that no +U was used.
+        if self.hubbard_u.value is not None and self.functional.value is not None:
             functional = str(self.functional.value).upper()
             if "+U" not in functional and "HUBBARD" not in functional:
                 raise ValueError(

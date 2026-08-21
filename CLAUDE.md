@@ -10,17 +10,21 @@ leave it stale.
 ## Where am I running?
 
 ```bash
-hostname
+[ -d /appl/local/laifs ] && command -v lumi-workspaces >/dev/null && echo LUMI
 ```
 
-- Hostname contains `lumi` → you're on LUMI. The §"LUMI tasks" section below
-  is unblocked; go there first, in order.
-- Anything else (Triton, a laptop, CI) → you're on the control plane only.
-  LUMI tasks are not runnable from here — do not attempt to SSH into LUMI or
-  fake ROCm results. Work the "control-plane gaps" section instead.
+- Prints `LUMI` → you are on a LUMI login node and everything below is
+  unblocked.
+- Anything else → control plane only. Do not SSH into LUMI and do not fake
+  ROCm results; work the "open work" section instead.
 
-Confirm which before doing anything: `NOTES/single-site.md` explains why
-LUMI is the *only* compute site (no `site/triton.yaml` exists on purpose).
+**Do not test this with `hostname`.** LUMI login nodes are called
+`uan01`–`uan04`; nothing in the name says "lumi". An earlier version of this
+file checked for `lumi` in the hostname, which would have routed every session
+to the control-plane-only path and left M0 permanently un-run.
+
+`NOTES/single-site.md` explains why LUMI is the *only* compute site (no
+`site/triton.yaml` exists on purpose).
 
 ## Non-negotiable rules (PLAN.md S8 — read the full list there)
 
@@ -29,134 +33,164 @@ LUMI is the *only* compute site (no `site/triton.yaml` exists on purpose).
   `None`/TODO placeholder is honest; a plausible-looking guess defeats the
   entire project (S8: "never default silently"). If you don't have a real
   cited value, leave it as a TODO and say so.
+  - This extends to *parameters we claim to have used*. A knob recorded in
+    `params_used` but never passed to the calculation is a fabricated record —
+    `compile/runner.py`'s `checked_kwargs` exists because that happened once.
 - **MACE is the one required potential** on ROCm (S5.8). Everything else is
   opportunistic — attempt, record the outcome either way in
-  `NOTES/rocm-compat.md`, move on. Don't let a failing secondary potential
-  block anything.
+  `NOTES/rocm-compat.md`, move on.
 - **Never `pip install` into a running container.** Missing package → edit
-  `env/litbench-rocm.yml`, rebuild via `bootstrap/lumi.sh`, record the new
-  image identifier. (S5.7)
+  `env/litbench-rocm.txt`, rebuild via `bootstrap/lumi.sh`, record the new
+  image identifier, and **re-run `make check-site`** (S5.8 makes the gate a
+  regression test on every image rebuild). A rebuild is ~90 minutes.
 - **Single-GCD tasks go to `small-g`, never `standard-g`.**
-  `execute/jobgen.py`'s `PartitionGuardrailError` already enforces this —
-  don't pass `allow_full_node=True` to work around it without a real ≥8-GCD
-  batch justifying it.
-- **The compute plane has no network, by our own discipline** (S5.1), even
-  though LUMI compute nodes technically can reach it. Every job script must
-  unset the proxy vars and set `HF_HUB_OFFLINE=1`/`TRANSFORMERS_OFFLINE=1`.
-- **Ask before spending a real GPU allocation.** Generating and inspecting
-  an sbatch script is free; running `make check-site` or submitting a sweep
-  spends the project's LUMI hours. M0-B/M0-C below are expected and fine to
-  run, but confirm before anything bigger (a real sweep, M5/M6 scale).
-- **Commit the decision log.** One file per major choice in `NOTES/`,
-  already the convention here — follow it, don't invent a different format.
-- This repo is not a git repo yet (`git status` fails). Don't `git init` or
-  commit without being asked — someone may want to review the tree first.
+  `execute/jobgen.py`'s `PartitionGuardrailError` enforces this. Demonstrated
+  M0-C: litbench refuses, while `sbatch --test-only` shows Slurm would happily
+  have allocated 112 processors for a 1-GCD job.
+- **The compute plane has no network, by our own discipline** (S5.1) — and it
+  really is only our discipline: measured, a compute node reaches
+  `1.1.1.1:443` with the proxies unset (`NOTES/compute-plane-network.md`).
+  Every job script unsets the proxy vars and sets
+  `HF_HUB_OFFLINE=1`/`TRANSFORMERS_OFFLINE=1`.
+- **Ask before spending a real GPU allocation.** Generating and inspecting an
+  sbatch script is free. `make bench-quick` costs ~1 GCD-minute and is fine;
+  confirm before anything bigger (a real sweep, M5/M6 scale).
+- **Commit the decision log.** One file per major choice in `NOTES/`.
+- This *is* a git repo (single "Initial commit" as of M0). Don't commit
+  without being asked.
 
-## LUMI tasks (only if `hostname` says you're on LUMI)
+## Status: M0 passes
 
-Do these **in order**; each is a hard gate for the next (PLAN.md S7 M0 step
-5). Record every outcome in the relevant `NOTES/*.md` file as you go — they
-already exist as templates with a "Status: not yet started" line to replace.
+All measured on LUMI, `project_462001520`, 2026-08-20/21.
 
-### M0-A — build the environment
-1. Fill in `site/lumi.yaml`'s `account` and the three `/project`/`/scratch`
-   paths with your real `project_465XXXXXX` ID (`lumi-workspaces` shows it).
-2. Pick and pin a LAIF base image tag (`ls /appl/local/laifs/containers/` or
-   check `docs.lumi-supercomputer.eu`'s LAIF page) — "latest" is not
-   reproducible, per `bootstrap/lumi.sh`'s comment.
-3. `export LITBENCH_PROJECT_ROOT=... LITBENCH_LAIF_BASE_IMAGE=...` and run
-   `make site-lumi` (`bootstrap/lumi.sh`).
-4. Check `/project` file count via `lumi-workspaces` — must be in the
-   thousands, not hundreds of thousands (PLAN.md S5.6's 100k limit). If it
-   isn't, something is wrong with the packaging, stop and investigate before
-   continuing.
-5. Write the real content of `NOTES/lumi-environment.md`: base image tag,
-   resulting image identifier, the cotainr-vs-Tykky decision (default:
-   cotainr, per PLAN.md S5.7, unless you hit a real reason to switch).
+- [x] **M0-A — environment.** Image
+      `lumi-multitorch-torch-u24r70f21m50t210-20260807_115122+5117956050b97387`,
+      13 GB, **4 files** on `/project` against the 100k limit. Built by
+      layering `env/litbench-rocm.txt` into the LAIF image's own `/opt/venv`
+      with `singularity build` + PRoot — **not** cotainr, which would have
+      pulled a CUDA torch. Reasoning in `NOTES/lumi-environment.md`.
+- [x] **M0-B — the ROCm gate.** MACE `mace-mp-0`, LUMI CPU vs one MI250X GCD,
+      float64, 3 rattled structures: ΔE ≤ 8.9e-16 eV/atom, ΔF ≤ 2.1e-15 eV/Å
+      against tolerances of 1e-4 and 1e-3. Re-run and passed again after the
+      image rebuild. `NOTES/rocm-compat.md`.
+- [x] **M0-C — the HPC spine.** Offline self-test as a real 4-task `small-g`
+      array with an `afterok` collect job, both COMPLETED. Partition guardrail
+      demonstrated against a real submission. One EOS point timed at 14.2 s
+      standalone, **0.4 s marginal inside a batch** — `NOTES/gcd-timing.md`.
+- [x] `site/lumi.yaml` filled in from the M0-A/M0-C results; nothing learned
+      there is hard-coded in `src/`.
 
-### M0-B — the ROCm gate (the step the project is staked on)
-1. **First, `execute/task.py` needs to exist** — it doesn't yet (see
-   "control-plane gaps" below). This file is what actually loads a
-   calculator and runs an evaluation; `bootstrap/check_site.py`'s
-   `compare`/`run_gate` functions are already written and unit-tested
-   against synthetic data, but `main()` needs a real calculator to drive —
-   build that first if it isn't done by the time you get here.
-2. `make fetch-weights` for MACE (mace-mp-0), checksummed into the
-   potentials registry (`potentials/fetch.py`).
-3. Run the §5.8 two-leg check: LUMI CPU vs. one MI250X GCD on `dev-g`,
-   **float64**, 3 structures, tolerances 1e-4 eV/atom / 1e-3 eV/Å
-   (`bootstrap/check_site.py`'s `ENERGY_TOL_EV_PER_ATOM`/
-   `FORCE_TOL_EV_PER_ANGSTROM`).
-4. **If MACE fails:** stop, do not proceed to M0-C or M0.5. Work
-   `PLAN.md` §5.8's fallback list in order (CPU-on-LUMI-C first). Do not
-   quietly move production to a different site.
-5. Attempt fairchem v2 next (cleanest install per §5.8's table), then matgl,
-   then SevenNet/ORB/MatterSim if time allows — timeboxed, none of these
-   block M0.
-6. Fill in `NOTES/rocm-compat.md`'s table with real measured numbers, not
-   placeholders.
+- [~] **M0.5 — vertical slice.** Bosoni et al. Si diamond run end to end at L0
+      against the study's machine-readable all-electron reference: V₀ −0.78%,
+      B₀ −15.76%, B₁ +23.64%, all clearing the protocol bound by two orders of
+      magnitude, so all three are `informative`. Confirmed S10's protocol
+      hypothesis (7 points, ±6% volume, Birch–Murnaghan) from the raw data.
+      **Not closed:** S10's last box — the same trace on a second, deliberately
+      ordinary paper — is not done, and S10 says only that box licenses any
+      claim about the literature. `NOTES/m05-vertical-slice.md`.
 
-### M0-C — the HPC spine
-1. Confirm the offline self-test: a job that tries a network call must
-   *fail* (PLAN.md S5.1) — write this test if it doesn't exist yet.
-2. Submit a trivial 4-task `sbatch --array` on `small-g` with an `afterok`
-   collect job (`execute/jobgen.py generate_sbatch` +
-   `generate_collect_sbatch`, or `litbench jobgen`).
-3. Confirm the `standard-g` guardrail actually refuses a real submission
-   attempt, not just the unit test.
-4. **Time one representative MACE calculation on one MI250X GCD.** This
-   number is the input to redoing PLAN.md §9's sweep-cost estimate — a
-   CUDA-derived number is not valid here (cuEquivariance is CUDA-only, and
-   we have no CUDA leg on this site by design, see `NOTES/single-site.md`).
-5. Update `site/lumi.yaml`'s `walltime_defaults` from what you actually
-   measured.
+## The pilot loop
 
-Only after M0-A/B/C pass: M0.5 (the Bosoni et al. vertical slice, PLAN.md §7
-M0.5) becomes unblocked.
+```bash
+make doctor        # what is broken and the exact fix for each
+make bench-quick   # human confirms selection, then ~1 min on dev-g
+make test          # 141 control-plane tests
+make test-compute  # the same suite inside the image, incl. matcalc/MACE tests
+```
 
-## Control-plane gaps (any host — no LUMI access needed for these)
+`make test-compute` is not optional politeness. The two worst bugs found so far
+— elastic constants off by 160× while labelled GPa, and a phonon displacement
+recorded in provenance that was never applied — both survived a container
+build, a passing ROCm gate and a real GPU run, and both fall out of a
+two-second test against ASE's EMT calculator.
 
-These are missing regardless of where you're running, and several block
-M0-B above:
+## Open work
 
-1. **`execute/task.py`** — does not exist. Needs to: load `manifest.json`,
-   pick its task by `$SLURM_ARRAY_TASK_ID`, instantiate the ASE calculator
-   from a `CalculatorConfig` (`compile/to_ase.py`), run the workflow
-   (`compile/protocol.py`'s locked params), write `<hash>/provenance.json`
-   (git SHA, spec hash, potential checksum, Slurm job ID/node, wall time —
-   PLAN.md S5.5, currently written nowhere) and the result JSON. This is
-   the single highest-priority gap — nothing runs without it.
-2. **`compile/runner.py`** — listed in PLAN.md §3, never created. Thin
-   wrapper over `matcalc`'s `BenchmarkSuite`/`ElasticityBenchmark`/
-   `PhononBenchmark`. Needs `matcalc` actually installed and a smoke test
-   against 3 known structures (PLAN.md §7 M0 step 4 — also not done).
-3. **`resolve/references.py`** — listed in §3, never created ("chase 'same
-   settings as ref [17]'" — following a paper's back-references when it
-   says "same protocol as ref X").
-4. **CLI gaps** — `resolve`, `compile`, `submit`, `collect` aren't wired as
-   commands yet (only `extract`/`review`/`jobgen`/`score` exist); the
-   underlying modules mostly work, they just aren't exposed.
-5. **LeMat-Synth** — never cloned or read. This blocks all four agents in
-   `agents/` and the M4 milestone entirely. See `NOTES/lemat-integration.md`
-   for the exact questions to answer.
-6. **`gold/` is empty** — `CRITERIA.md` has selection criteria, zero papers
-   selected. M1 needs 40, real, individually justified — not generated.
-7. **Spacegroup-consistency validator** (`validate/physics.py`) only
-   range-checks 1–230. The real M2 check ("stated spacegroup consistent
-   with stated lattice parameters") needs a schema decision first — the
-   current `System` block doesn't have a place for *input* lattice
-   constants separate from *observed* ones in `observables`. Decide that
-   shape before implementing the check, don't bolt it on awkwardly.
-8. **No test for `compile/to_ase.py`.**
-9. **Not a git repo.** Ask before `git init`+first commit.
+### Next: finish M0.5 — the ordinary paper
+
+M0.5's first half is done (`NOTES/m05-vertical-slice.md`). What remains is
+S10's last box: **the same trace, unmodified, on a second and deliberately
+ordinary paper of the same observable class** — chosen for being typical
+rather than exemplary. Bosoni et al. was picked *because* it is atypically
+well specified; every difficulty M4 exists to handle was absent by
+construction. The ordinary paper is the first honest signal about anything,
+and it is also the first thing that will genuinely need the extractor.
+
+**The volume-symmetric EOS scan is fixed** (2026-08-21). litbench drives the
+E(V) scan itself now, so `eos_scan_symmetry="volume"` — the default — hits a
+stated ±6% volume window exactly; `"linear_strain"` reproduces `EOSCalc`'s
++6.00%/−5.77% for papers whose protocol was that. M0.5 was re-run and the
+defect measured directly: 0.015% on B₀ and **0.28% on B₁**, against an
+indirect estimate of "far below 0.01%". `NOTES/m05-vertical-slice.md` §2.
+
+One trap to keep in view: `specs/example-si-diamond.yaml` is a *shape* example
+with placeholder values. It is not an extraction and must never be quoted as
+one. `specs/bosoni2024-si-diamond.yaml` is the real one.
+
+### Blocked on things that cannot be invented
+
+1. **`gold/` is empty** — M1 needs 40 real papers, individually justified,
+   hand-annotated. `gold/CRITERIA.md` has the selection criteria.
+2. **LeMat-Synth** — never cloned. Blocks all four agents in `agents/` and M4.
+   Needs their porosity case study run on 2 PDFs, which needs an LLM API key.
+   `NOTES/lemat-integration.md` has the exact questions to answer.
+   *The API-key half of this blocker is solved:* **Aitta**
+   (`https://aitta-api.csc.fi/openai/v1`) serves open-weight models on LUMI
+   behind an OpenAI-compatible API, authenticated with a project-tied token
+   any LUMI account can mint. Endpoint verified reachable from `uan01`;
+   **someone still has to fetch a token** — it is a web login at
+   `https://aitta-auth.csc.fi/myToken`. See `NOTES/llm-inference.md`. An
+   untracked `.env` also holds a `MISTRAL_API_KEY`, useful for LeMat-Synth's
+   OCR path. Both are control-plane only (S5.1: "No API keys in job scripts.
+   Ever."); `.env` is now gitignored, and was not.
+   M4 is still gated behind M1 by S7's milestone ordering.
+3. **Uncited numbers.** Two kinds, and the second is the dangerous one:
+   - `sensitivity/controls.py` reference values are `None` — inert, and they
+     stay that way until a citation exists. Until they are filled in, S5.8's
+     "what it cannot catch" caveat stands: CPU-vs-GCD agreement says the
+     kernels are right, not that MACE is, and S4.5 says never report a model
+     error without them.
+   - `validate/physics.py::_MIN_RECOMMENDED_CUTOFF_EV` (PBE 400 eV / PBE+U
+     450 eV), `_MIN_KPOINT_DENSITY_INV_ANGSTROM` (0.2 Å⁻¹) and
+     `score/metrics.py::TOLERANCE_BANDS_PCT` are **live placeholders**: they
+     carry plausible numbers and change behaviour today. All three are marked
+     TODO; none is cited. The cutoff table's *shape* is wrong too — the real
+     minimum is per pseudopotential family, not per functional. Do not quote
+     a `within_tolerance()` result as a finding.
+
+### Real work that is not blocked
+
+4. ~~**`resolve_from_database`** — the OPTIMADE/MP leg of M3.~~ **Built and
+   live** against Materials Project and Alexandria; needs no API key (MP's
+   OPTIMADE endpoint is open). Refuses on ambiguity, and the refusal is
+   demonstrated on real data: Si in spacegroup 227 is *both* diamond silicon
+   and a 34-atom clathrate, and without the paper's lattice constant it
+   declines to choose. `NOTES/optimade-resolver.md`. What is still open is
+   M3's step 4 — evaluating it against the gold set, which needs M1.
+5. **`resolve/references.py::resolve_chased_fields`** — detection is built and
+   tested; *resolving* a deferral means extracting from the referenced paper,
+   which is M4.
+6. **`score/` end to end** — `attribute()` needs an extraction bound, which
+   needs M4's gold-set numbers. Until then no number ships with a three-way
+   attribution, and `report/quick.md` says so rather than reporting a bare
+   deviation.
+7. **Correct PLAN.md S5.8's fallback list.** It names fairchem v2 as "the
+   cleanest pure-torch install" and the natural second potential. Measured, it
+   is the *worst* candidate on a ROCm base: it conflicts with `mace-torch` at
+   the resolver level and alone pins `torch==2.13.0` plus the whole
+   `nvidia-cu13` stack. matgl is the right second candidate.
+   `NOTES/rocm-compat.md`.
+8. **Bin tasks by resource profile** (S5.2) — do not build before M5, and
+   measure the model-load-vs-physics crossover first; at 8 atoms, loading MACE
+   is ~97% of the cost (`NOTES/gcd-timing.md`).
 
 ## Where to look for more context
 
-- `PLAN.md` — the full design, milestones, and the standing rules in §8.
-  This file assumes you've read it; don't duplicate it here.
-- `NOTES/*.md` — one file per major decision already made, plus the
-  templates above waiting for LUMI-side content.
-- `README.md` — install instructions and current "implemented vs. stubbed"
-  summary (keep that in sync with this file too).
-- `tests/` — 77 passing tests as of this writing; run `uv run pytest -q`
-  before and after any change to confirm you haven't broken something.
+- `PLAN.md` — the full design, milestones, and the standing rules in S8.
+- `NOTES/*.md` — one file per decision. `lumi-environment.md`,
+  `rocm-compat.md`, `gcd-timing.md` and `compute-plane-network.md` carry the
+  M0 evidence; `prior-art-atomisticskills.md` records what was worth taking
+  from the closest public equivalent.
+- `README.md` — install, the two flow diagrams, and implemented-vs-stubbed.
+- `tests/` — 141 control-plane tests, 148 inside the image. Run both before
+  and after any change.

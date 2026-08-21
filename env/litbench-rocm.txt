@@ -1,0 +1,63 @@
+# Compute plane, top-level requirements. PLAN.md S5.7.
+#
+# This file replaces the former env/litbench-rocm.yml (a cotainr conda env).
+# See NOTES/lumi-environment.md for the M0-A decision and why: the LUMI AI
+# Factory `lumi-multitorch-torch-*` base image already ships PyTorch built
+# for ROCm inside a venv at /opt/venv, and a cotainr conda layer would put a
+# *second*, torch-less Python next to it -- at which case `pip install
+# mace-torch` resolves torch from PyPI, i.e. a CUDA wheel, which is exactly
+# the failure PLAN.md S5.7 warns about ("a stray +cu121 pin produces an
+# image that fails at runtime on a compute node rather than at build time").
+#
+# So we layer these packages into the base image's own venv with
+# `singularity build` + PRoot (bootstrap/litbench-rocm.def, driven by
+# bootstrap/lumi.sh). Verified at M0-A: pip resolves all of the below
+# against the base image's torch 2.10.0+rocm7.0 WITHOUT reinstalling torch.
+#
+# EDIT THIS FILE, THEN REBUILD. PLAN.md S5.7: "Anything pip installed after
+# the image is built is a bug." The resolved transitive closure is recorded
+# in env/litbench-rocm.lock.txt by the build, and the image identifier is
+# the base image tag plus the sha256 of *this* file.
+
+# --- required potential (PLAN.md S5.8) ---
+mace-torch==0.3.16
+
+# --- run + score half (PLAN.md S2) ---
+matcalc==0.5.1
+torch-sim-atomistic==0.6.1
+pymatgen==2026.5.4
+ase==3.29.0
+phonopy==4.4.0
+
+# --- opportunistic potentials (PLAN.md S5.8: attempted, recorded, never
+#     blocking). matgl 4.x resolves cleanly alongside mace-torch and pulls
+#     torch-geometric 2.8 (pure-Python PyG core -- no compiled
+#     torch-scatter/torch-sparse, so no pyg-rocm-build wheels needed).
+#     Verified at M0-A; whether it *runs* on a GCD is what check-site says.
+matgl==4.0.3
+
+# --- the compute-plane test runner ---
+# PLAN.md S4.5 wants the positive controls run "as a regression test on every
+# pipeline change", and S5.8 says the same of `make check-site` on "every image
+# rebuild". Both live in tests/, so the image has to be able to run them.
+# Putting pytest here rather than pip-installing it into a running container is
+# the whole point of S5.7's rule.
+pytest>=8.0
+
+# --- litbench itself (bind-mounted, not installed -- these are its deps) ---
+pydantic>=2.6
+pint>=0.23
+pyyaml>=6.0
+typer>=0.12
+
+# --- deliberately NOT here ---
+# torch            : supplied by the LAIF base image (2.10.0+rocm7.0)
+# fairchem-core    : two independent blockers, both verified at M0-A and
+#                    recorded in NOTES/rocm-compat.md. (1) It conflicts with
+#                    mace-torch at the resolver level, so it cannot share
+#                    this image. (2) On its own it pins `torch==2.13.0` from
+#                    PyPI and drags in the whole nvidia-cu13 stack -- the
+#                    exact CUDA-wheel failure S5.7 warns about. Opportunistic
+#                    per S5.8, so neither blocks anything; if it is ever
+#                    attempted it needs its own image built against the ROCm
+#                    torch index, not this one.

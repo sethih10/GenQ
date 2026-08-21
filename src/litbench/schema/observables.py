@@ -42,13 +42,17 @@ CANONICAL_UNITS: dict[ObservableName, str] = {
     "lattice_alpha": "degree",
     "lattice_beta": "degree",
     "lattice_gamma": "degree",
-    "V0": "angstrom ** 3",
+    # Per *atom*, not per cell: a 2-atom primitive and an 8-atom conventional
+    # cell of the same material must give the same V0, or the number is not
+    # comparable across papers that chose different cells. PLAN.md S10's
+    # worked example writes it `angstrom**3/atom` for exactly this reason.
+    "V0": "angstrom ** 3 / atom",
     "B0": "GPa",
     "B1": "dimensionless",
     "C11": "GPa",
     "C12": "GPa",
     "C44": "GPa",
-    "formation_energy_per_atom": "eV",
+    "formation_energy_per_atom": "eV / atom",
     "phonon_frequency": "THz",
 }
 

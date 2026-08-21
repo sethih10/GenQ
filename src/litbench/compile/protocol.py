@@ -51,21 +51,81 @@ _EOS_DEFAULTS: dict[str, Any] = {
     "n_volume_points": 7,
     "volume_range_pct": 6,
     "eos_fit_form": "birch_murnaghan",
+    # Whether "+/-6%" means +/-6% in volume or in linear strain. A paper that
+    # says "volume" and a paper that used ASE/matcalc mean different windows
+    # (+/-6.00% vs +6.00%/-5.77%), and litbench has to choose when neither is
+    # stated -- so it is a locked param and a sweep axis, not a constant
+    # buried in the runner. See compile/runner.py::volume_ratios.
+    "eos_scan_symmetry": "volume",
+    # Moved here from compile/runner.py's own defaults: a knob that only
+    # exists inside the runner is invisible to `sweep_axes()`, so a spec would
+    # report itself fully specified while litbench had quietly chosen it.
+    "fmax": 0.01,
+    "relax_structure": True,
+    "allow_shape_change": False,
+}
+
+# PLAN.md S4.1's table names, per observable, the "settings that must be
+# matched" and the failure if they are not. Every one of those has to be
+# lockable here, because S4.6's protocol bound -- the number that decides
+# whether a comparison is `informative` at all -- is only as wide as the set
+# of knobs we admit we chose.
+_ELASTIC_DEFAULTS: dict[str, Any] = {
+    # S4.1: "strain magnitude, finite-difference vs stress-strain fit";
+    # failure mode "strain too large samples anharmonicity".
+    "norm_strain_magnitude": 0.01,
+    "shear_strain_magnitude": 0.06,
+    "fmax": 0.01,
+    "relax_structure": True,
+}
+
+_PHONON_DEFAULTS: dict[str, Any] = {
+    # S4.1: "supercell size, displacement amplitude, ASR enforcement";
+    # failure mode "2x2x2 vs 3x3x3 differs by ~the model error".
+    "supercell_size": 2,
+    "atom_disp": 0.015,
+    "fmax": 0.01,
+    "relax_structure": True,
 }
 
 # Plausible alternative values for the sensitivity sweep (S4.4), used when a
 # param falls back to a default. sensitivity/sweep.py builds the grid from
 # these.
+#
+# Note the grid sizes implied when a paper states nothing: EOS 3x3x2x2x2 = 72
+# points, elastic 3x3x2x2 = 36, phonon 2x3x2x2 = 24. S9 already flags that an
+# exhaustive grid may be unaffordable at corpus scale, and that the M0-C
+# timing is what decides between "an exhaustive grid, one-factor-at-a-time, or
+# a screening design". That decision belongs in sensitivity/, not here. This
+# table's only job is to state what the plausible range honestly is.
 SWEEP_RANGES: dict[str, dict[str, list[Any]]] = {
     "equation_of_state": {
         "n_volume_points": [5, 7, 11],
         "volume_range_pct": [4, 6, 8],
         "eos_fit_form": ["birch_murnaghan", "vinet"],
-    }
+        "eos_scan_symmetry": ["volume", "linear_strain"],
+        "fmax": [0.005, 0.01],
+        "relax_structure": [True, False],
+        "allow_shape_change": [False, True],
+    },
+    "elastic": {
+        "norm_strain_magnitude": [0.005, 0.01, 0.02],
+        "shear_strain_magnitude": [0.03, 0.06, 0.1],
+        "fmax": [0.005, 0.01],
+        "relax_structure": [True, False],
+    },
+    "phonon": {
+        "supercell_size": [2, 3],
+        "atom_disp": [0.01, 0.015, 0.03],
+        "fmax": [0.005, 0.01],
+        "relax_structure": [True, False],
+    },
 }
 
 _DEFAULTS_BY_WORKFLOW: dict[str, dict[str, Any]] = {
     "equation_of_state": _EOS_DEFAULTS,
+    "elastic": _ELASTIC_DEFAULTS,
+    "phonon": _PHONON_DEFAULTS,
 }
 
 

@@ -1,21 +1,24 @@
 # CSC LUMI. PLAN.md S5.6/S5.7 -- the only site. Nothing here is used by
 # src/litbench directly except through site_config.SiteConfig.load().
 #
-# PLACEHOLDER VALUES: account and the two paths below need your real
-# project_465XXXXXX ID before `make site-lumi` / `litbench submit` can do
-# anything real. Everything else follows PLAN.md S5.6's documented facts;
-# re-verify at M0-A since LUMI changed substantially in the January 2026
-# system update.
+# Filled in at M0-A on uan01 (2026-08-20) against project_462001520, and
+# re-verified against the January 2026 system update. `lumi-workspaces` is
+# the source for the account and the paths; NOTES/lumi-environment.md records
+# the container decision and the image identifier below.
 
 name: lumi
 
-# TODO: fill in your CSC project ID (see `lumi-workspaces` after logging in).
-account: project_465XXXXXX
+account: project_462001520
 
 partitions:
   debug: dev-g       # smoke tests + the S5.8 CPU-vs-GCD gate only, <=30 min
   small: small-g      # nearly all production tasks: sub-node, <=3d, <=4 nodes
   full: standard-g     # whole-node only; jobgen.py refuses this for <8-GCD tasks (S5.2)
+  # The CPU side (LUMI-C). Collect jobs and the offline self-test run no MLIP,
+  # so sending them to a GPU partition would waste a GCD -- the same argument
+  # S5.2 makes about standard-g, pointed the other way.
+  cpu_small: small
+  cpu_debug: debug
 
 # LUMI-G: 4x MI250X per node = 8 GCDs, 64 GB HBM each (S5.6).
 gcds_per_node: 8
@@ -23,11 +26,31 @@ gcds_per_node: 8
 cpus_per_gcd: 7
 mem_per_gcd_gb: 60
 
-# TODO: fill in your project's actual paths (see `lumi-workspaces`).
-project_root: /project/project_465XXXXXX/litbench
-scratch_root: /scratch/project_465XXXXXX/litbench
-container_path: /project/project_465XXXXXX/litbench/litbench-rocm.sif
-model_cache: /project/project_465XXXXXX/litbench/model-cache
+project_root: /project/project_462001520/litbench
+scratch_root: /scratch/project_462001520/litbench
+container_path: /project/project_462001520/litbench/litbench-rocm.sif
+model_cache: /project/project_462001520/litbench/model-cache
+
+# PLAN.md S5.7: "The image is identified by the hash of its env file plus the
+# base tag, and that identifier goes into every provenance record ... A number
+# produced by an image whose identifier is not in the registry is not
+# reportable." Printed by bootstrap/lumi.sh; keep it in step with the .sif at
+# container_path and with NOTES/lumi-environment.md.
+image_identifier: lumi-multitorch-torch-u24r70f21m50t210-20260807_115122+5117956050b97387
+
+# PLAN.md S5.7: litbench itself is bind-mounted rather than baked into the
+# image, so a code change never requires a rebuild. This is the path the job
+# script puts on PYTHONPATH inside the container.
+code_root: /users/harshise/benchmarking-agent/GenQ
+
+# The container runtime and the interpreter *inside* the image. These were
+# literals in execute/jobgen.py, which S5.6 forbids ("Nothing cluster-specific
+# goes in src/"): the LAIF base image keeps its venv at /opt/venv, and a
+# rebuilt image with a different prefix would otherwise break every generated
+# script with nothing here to fix it.
+container_runtime: singularity
+container_python: /opt/venv/bin/python
+default_walltime: "00:30:00"
 
 module_use:
   - /appl/local/laifs/modules
@@ -35,10 +58,33 @@ module_load:
   - lumi-aif-singularity-bindings
 
 # Per-workflow walltime defaults; jobgen.py falls back to these when a task
-# doesn't specify its own. Deliberately generous for M0 smoke tests --
-# tighten once M0-C's timing (S7 M0 step 5) gives a real number.
+# doesn't specify its own.
+#
+# M0-C step 4, measured 2026-08-20: one EOS grid point (5 volume points,
+# 8-atom Si diamond cell, float64, one MI250X GCD, cuEquivariance off) took
+# 14.2 s wall including MACE load -- see NOTES/gcd-timing.md.
+#
+# These stay well above that, because a task is now a *batch* of sweep points
+# (S5.2), so an EOS task is ~n_points x 14 s, and because a walltime kill
+# costs a whole queue turnaround while a generous request only costs queue
+# priority. Tighten if fair-share becomes the constraint.
 walltime_defaults:
   equation_of_state: "00:20:00"
   elastic: "00:30:00"
   phonon: "02:00:00"
   smoke_test: "00:10:00"
+
+# MEASURED, not assumed. The M0-C offline self-test opened a raw TCP
+# connection to 1.1.1.1:443 from compute node nid005036 with every proxy
+# unset, and it SUCCEEDED -- an IP rather than a hostname on purpose, so a DNS
+# failure and a routing failure would be distinguishable. Neither occurred.
+# NOTES/compute-plane-network.md.
+#
+# So PLAN.md S5.1's "unlocked door in a clean room" is literal here: nothing
+# about LUMI stops a job downloading a checkpoint mid-run. Setting this True
+# does not relax the discipline -- proxies stay unset, HF_HUB_OFFLINE=1 still
+# turns a cache miss into a loud failure, and Task.require_runnable() still
+# refuses a non-local weights path. It records reachability in provenance
+# instead of aborting over it, so every published number carries the fact that
+# it was produced on a node that *could* have reached the network and did not.
+compute_plane_network_reachable: true

@@ -20,6 +20,19 @@ system:
     kind: prototype_generated
     resolver: pymatgen
     n_atoms: 8
+  # The cell the calculation was set up with, as opposed to what it reported
+  # (that lives in `observables`). This is what the spacegroup-consistency
+  # validator checks against -- see schema/spec.py's LatticeInput.
+  lattice:
+    a: {value: 5.43, unit: angstrom, source: stated, evidence: "protocol section"}
+    b: {value: 5.43, unit: angstrom, source: stated, evidence: "protocol section"}
+    c: {value: 5.43, unit: angstrom, source: stated, evidence: "protocol section"}
+    alpha: {value: 90.0, unit: degree, source: inferred_from_convention,
+            evidence: "cubic prototype"}
+    beta: {value: 90.0, unit: degree, source: inferred_from_convention,
+           evidence: "cubic prototype"}
+    gamma: {value: 90.0, unit: degree, source: inferred_from_convention,
+            evidence: "cubic prototype"}
 
 method:
   code:
@@ -49,7 +62,7 @@ protocol:
 observables:
   - name: V0
     value: 20.4
-    unit: "angstrom ** 3"
+    unit: "angstrom ** 3 / atom"
     source: stated
     evidence: "Materials Cloud record 2023.81"
   - name: B0

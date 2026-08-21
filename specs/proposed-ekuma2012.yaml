@@ -1,0 +1,52 @@
+spec_id: ekuma2012-srtio3
+paper:
+  target: extracted by litbench agent 1 (Qwen/Qwen3.6-27B)
+system:
+  formula: SrTiO3
+  spacegroup:
+    source: stated
+    value: 221
+    evidence: simple cubic (O 1 h - Pm¯ 3m) perovskite structure
+  structure_source:
+    kind: composition_spacegroup_lattice
+    resolver: optimade
+method:
+  code:
+    source: stated
+    value: Ames Laboratory package
+    evidence: In this work, we utilize the electronic structure package from the Ames
+      Laboratory of the US Department of Energy (DOE), Ames, Iowa [ 71].
+  functional:
+    source: stated
+    value: generalized gradient approximation (GGA)
+    evidence: Our non-relativistic calculations employed a generalized gradient approximation
+      (GGA) potential
+  all_electron:
+    source: missing
+  cutoff:
+    source: not_applicable
+    evidence: linear combination of atomic orbitals (LCAO) formalism
+  kpoints:
+    source: missing
+  smearing:
+    source: missing
+  hubbard_u:
+    source: not_applicable
+protocol:
+  workflow: equation_of_state
+  params: {}
+observables:
+- name: lattice_a
+  value: 3.92
+  unit: angstrom
+  source: stated
+  evidence: Our predicted, equilibrium lattice constant is 3.92 ˚ A
+- name: B0
+  value: 183
+  unit: GPa
+  source: stated
+  evidence: bulk modulus of 183 GPa.
+provenance:
+  extracted_from: papers/ekuma2012-srtio3.pdf
+  extracted_sha256: d8f325e515aef127f2ef6eba2e6edea0c23767a296d1e0b59c08c19589e05098
+  extracted_by_model: Qwen/Qwen3.6-27B

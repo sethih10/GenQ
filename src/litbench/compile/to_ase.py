@@ -41,6 +41,13 @@ class CalculatorConfig(BaseModel):
     weights_sha256: str
     device: str  # "cpu" or "cuda"/"rocm" per site config; never resolved here
     cueq_enabled: bool = False
+    # PLAN.md S5.8: "Do the comparison in float64 on both legs for the
+    # reference check. Otherwise fp32 non-associativity produces
+    # disagreements at roughly the tolerance we care about ... Production can
+    # then run fp32/fp64 as measured." Explicit rather than left to the
+    # calculator's default, because which one was used has to be recoverable
+    # from provenance -- it is worth about the tolerance of the S5.8 gate.
+    default_dtype: str = "float64"
 
 
 def structure_to_atoms(structure: "StructureType") -> "AtomsType":
@@ -52,7 +59,9 @@ def structure_to_atoms(structure: "StructureType") -> "AtomsType":
     return AseAtomsAdaptor.get_atoms(structure)
 
 
-def calculator_config(potential: Potential, device: str) -> CalculatorConfig:
+def calculator_config(
+    potential: Potential, device: str, default_dtype: str = "float64"
+) -> CalculatorConfig:
     if potential.weights_path is None or potential.weights_sha256 is None:
         raise ValueError(
             f"potential '{potential.name}' has no fetched, checksummed weights -- "
@@ -70,4 +79,5 @@ def calculator_config(potential: Potential, device: str) -> CalculatorConfig:
         weights_sha256=potential.weights_sha256,
         device=device,
         cueq_enabled=potential.cueq_enabled,
+        default_dtype=default_dtype,
     )
